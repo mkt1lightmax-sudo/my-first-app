@@ -60,6 +60,11 @@ function imageMessage(url) {
   return { type: "image", originalContentUrl: url, previewImageUrl: url };
 }
 
+// สถานะ webhook ของ OA นี้ ({ endpoint, active }) — ใช้ตรวจว่าการเชื่อมยังทำงาน
+function getWebhookEndpoint(token) {
+  return lineFetch(token, "/channel/webhook/endpoint");
+}
+
 // ใช้ตอนแอดมินเพิ่มบัญชี — เช็กว่า token ใช้ได้ และเอาชื่อ OA มาแสดง
 function getBotInfo(token) {
   return lineFetch(token, "/info");
@@ -130,4 +135,4 @@ function messageToText(message) {
   return TYPE_LABELS[message.type] || `[${message.type}]`;
 }
 
-module.exports = { verifySignature, getProfile, reply, push, imageMessage, getBotInfo, messageToText, messageMeta, getContent };
+module.exports = { getWebhookEndpoint, verifySignature, getProfile, reply, push, imageMessage, getBotInfo, messageToText, messageMeta, getContent };

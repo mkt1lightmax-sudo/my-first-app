@@ -48,6 +48,8 @@ function getAccount(id) {
 
 // บันทึกการเข้ามาของ LINE webhook 50 ครั้งล่าสุด (ไว้ไล่ปัญหาข้อความหาย) — เก็บเวลา ชนิด และผล ไม่เก็บเนื้อหาข้อความ
 // ดูได้ที่ตาราง app_settings key = 'line_webhook_log'
+const health = require("../lib/health");
+
 async function logLineWebhook(entry) {
   try {
     await query(
@@ -72,6 +74,7 @@ router.post("/line/webhook/:accountId", async (req, res) => {
   }
   if (!line.verifySignature(account.line_channel_secret, req.rawBody, req.get("x-line-signature"))) {
     await logLineWebhook({ accountId, result: "invalid signature" });
+    await health.alertOwner(`line_sig_${accountId}`, `LINE "${account.name}": ข้อความเข้ามาแต่ลายเซ็นไม่ถูกต้อง (channel secret เปลี่ยน?) — ข้อความลูกค้าอาจไม่เข้าแอป`, 60);
     return res.status(401).json({ ok: false, error: "invalid signature" });
   }
 
@@ -93,6 +96,10 @@ router.post("/line/webhook/:accountId", async (req, res) => {
     events.push(info);
   }
   await logLineWebhook({ accountId, account: account.name, events });
+  const failed = events.filter((e) => String(e.result || "").startsWith("error"));
+  if (failed.length) {
+    await health.alertOwner(`line_err_${accountId}`, `LINE "${account.name}": รับข้อความลูกค้าไม่สำเร็จ ${failed.length} ข้อความ (${failed[0].result.slice(7, 80)})`, 60);
+  }
   res.json({ ok: true });
 });
 
@@ -584,6 +591,11 @@ router.get("/unread-count", requireAuth, requirePermission("chat.view"), async (
       params
     )
   ).rows[0];
+  // ตรวจการเชื่อม LINE/Facebook ทุก ~30 นาที ระหว่างมีคนเปิดแอป (ส่วนใหญ่แค่เช็กว่าถึงเวลาหรือยัง เร็วมาก)
+  // ทำก่อนตอบ เพราะ Vercel อาจหยุดงานทันทีหลังตอบ
+  if (req.staff.is_owner || can(req.staff, "chat.viewAll")) {
+    await health.runHealthCheck().catch((err) => console.error("health check failed:", err.message));
+  }
   res.json({ ok: true, unread: r.unread, latest: r.latest });
 });
 

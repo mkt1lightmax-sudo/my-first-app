@@ -15,7 +15,19 @@ const timeOffRouter = require("./routes/timeOff");
 
 const app = express();
 
-app.use(cors({ origin: true, credentials: true }));
+// CORS: ให้เฉพาะหน้าเว็บของเราเรียก API พร้อมคุกกี้ล็อกอิน (เว็บอื่นเรียกไม่ได้)
+// webhook ของ LINE / Meta เรียกจากเซิร์ฟเวอร์ ไม่มี Origin จึงไม่กระทบ
+const ALLOWED_ORIGINS = [
+  /^https:\/\/my-first-app[a-z0-9-]*\.vercel\.app$/, // เว็บจริง + preview ของโปรเจกต์นี้
+  /^http:\/\/localhost:\d+$/, // เครื่องพัฒนา
+  ...String(process.env.ALLOWED_ORIGINS || "").split(",").map((o) => o.trim()).filter(Boolean),
+];
+app.use(
+  cors({
+    credentials: true,
+    origin: (origin, cb) => cb(null, !origin || ALLOWED_ORIGINS.some((o) => (o instanceof RegExp ? o.test(origin) : o === origin))),
+  })
+);
 // เก็บ body ดิบไว้ด้วย — LINE webhook ต้องใช้ตรวจลายเซ็น
 // limit 4.5mb: พอสำหรับรูปที่แนบในแชท (ย่อแล้ว ≤3MB, base64 ใหญ่ขึ้น ~33%) — Vercel รับได้สูงสุด 4.5MB ต่อคำขอ
 app.use(express.json({ limit: "4.5mb", verify: (req, res, buf) => { req.rawBody = buf; } }));
