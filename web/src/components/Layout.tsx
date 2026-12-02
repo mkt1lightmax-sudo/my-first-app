@@ -28,6 +28,8 @@ export default function Layout() {
   const { pathname } = useLocation();
   // หน้าแชทใช้ความกว้างเต็มจอบนคอม (รายชื่อแชท + ห้องแชทคู่กัน) หน้าอื่นจำกัดความกว้างให้อ่านง่าย
   const wide = pathname === "/chat" || /^\/chat\/\d+/.test(pathname);
+  // ห้องแชทบนมือถือ: เต็มจอแบบแอป LINE (ซ่อนหัวแอป + แถบเมนูล่าง) — บนคอม/iPad แสดงตามปกติ
+  const chatRoom = /^\/chat\/\d+/.test(pathname);
   const [menuOpen, setMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<Notification[]>([]);
@@ -76,7 +78,7 @@ export default function Layout() {
           มีเวอร์ชันใหม่ — แตะเพื่ออัปเดต
         </button>
       )}
-      <header className="relative flex h-14 flex-shrink-0 items-center justify-between border-b bg-white px-4 md:px-6">
+      <header className={`relative h-14 flex-shrink-0 items-center justify-between border-b bg-white px-4 md:flex md:px-6 ${chatRoom ? "hidden" : "flex"}`}>
         <div className="md:invisible">
           <Logo />
         </div>
@@ -185,13 +187,13 @@ export default function Layout() {
         )}
       </header>
 
-      <main className="flex-1 overflow-y-auto px-4 py-5 pb-20 md:px-6 md:pb-5">
+      <main className={`flex-1 overflow-y-auto px-4 py-5 md:px-6 md:pb-5 ${chatRoom ? "" : "pb-20"}`}>
         <div className={wide ? "" : "md:mx-auto md:max-w-3xl"}>
           <Outlet />
         </div>
       </main>
 
-      <nav className="fixed inset-x-0 bottom-0 z-30 mx-auto flex max-w-md border-t bg-white md:inset-y-0 md:left-0 md:right-auto md:mx-0 md:w-56 md:max-w-none md:flex-col md:gap-1 md:border-r md:border-t-0 md:px-3">
+      <nav className={`fixed inset-x-0 bottom-0 z-30 mx-auto max-w-md border-t bg-white md:flex ${chatRoom ? "hidden" : "flex"} md:inset-y-0 md:left-0 md:right-auto md:mx-0 md:w-56 md:max-w-none md:flex-col md:gap-1 md:border-r md:border-t-0 md:px-3`}>
         <div className="hidden h-14 items-center px-2 md:mb-3 md:flex">
           <Logo />
         </div>

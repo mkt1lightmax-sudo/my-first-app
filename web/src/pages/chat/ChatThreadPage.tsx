@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../../lib/api";
 import { CHANNEL_LABELS, formatBaht, metaReplyHoursLeft, ticketNumber, type ChatMessage, type Conversation } from "../../lib/chat";
@@ -27,7 +27,18 @@ export default function ChatThreadPage() {
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   // ข้อความที่กำลังตอบกลับ (Reply)
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
+  const [infoOpen, setInfoOpen] = useState(false); // มือถือ: กางแถบข้อมูลลูกค้า/ทิกเก็ต
+  const [actionFor, setActionFor] = useState<ChatMessage | null>(null); // กดค้างที่ข้อความ → เมนูตอบกลับ / คัดลอก
+  const [toast, setToast] = useState<string | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
+  // ช่องพิมพ์สูงตามข้อความ สูงสุดประมาณ 5 บรรทัด แล้วค่อยเลื่อนในช่อง
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 150)}px`;
+    el.style.overflowY = el.scrollHeight > 150 ? "auto" : "hidden";
+  }, [text]);
   const fileRef = useRef<HTMLInputElement>(null);
   const [stickerOpen, setStickerOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -225,7 +236,7 @@ export default function ChatThreadPage() {
   const closed = conversation?.status === "closed";
 
   return (
-    <div className="-mx-4 -my-5 flex h-[calc(100dvh-7.5rem)] flex-col bg-gray-50 md:-mx-6 md:h-[calc(100dvh-3.5rem)] lg:m-0 lg:h-full">
+    <div className="-mx-4 -my-5 flex h-[100dvh] flex-col bg-gray-50 md:-mx-6 md:h-[calc(100dvh-3.5rem)] lg:m-0 lg:h-full">
       {/* หัวแชท */}
       <div className="relative flex items-center gap-2 border-b border-gray-100 bg-white px-2 py-2">
         <Link to="/chat" className="flex h-10 w-10 items-center lg:hidden justify-center rounded-full text-gray-700 active:bg-gray-100" aria-label="กลับ">
@@ -294,6 +305,21 @@ export default function ChatThreadPage() {
         )}
       </div>
 
+      {/* มือถือ: แถบเล็กแถบเดียว กดเพื่อกาง ผู้ดูแล / ข้อมูลลูกค้า / ทิกเก็ต */}
+      {conversation && (
+        <button
+          onClick={() => setInfoOpen((v) => !v)}
+          className="flex items-center gap-2 border-b border-gray-100 bg-white px-4 py-2 text-left text-xs text-gray-500 md:hidden"
+        >
+          <span>
+            ผู้ดูแล: <span className={conversation.assigned_staff_name ? "font-medium text-brand-navy" : ""}>{conversation.assigned_staff_name ?? "ยังไม่มี"}</span>
+          </span>
+          <span>· <span className="font-mono">{ticketNumber(conversation)}</span></span>
+          {conversation.deal_amount !== null && <span className="font-semibold text-gray-800">· {formatBaht(conversation.deal_amount)}</span>}
+          <span className="ml-auto text-brand-navy">{infoOpen ? "ซ่อน ▴" : "ข้อมูล ▾"}</span>
+        </button>
+      )}
+      <div className={`${infoOpen ? "" : "hidden"} md:block`}>
       {conversation && <CustomerPanel conversation={conversation} onChange={setConversation} />}
       {conversation && <CustomerInfoCard conversation={conversation} canEdit={canReply} onChange={setConversation} />}
       {conversation && (
@@ -319,6 +345,7 @@ export default function ChatThreadPage() {
           </span>
         </button>
       )}
+      </div>
       {ticketOpen && conversation && (
         <TicketDetailsSheet
           conversation={conversation}
@@ -351,6 +378,7 @@ export default function ChatThreadPage() {
               {newDay && <DateDivider iso={m.created_at} />}
               <MessageBubble
                 m={m}
+                onLongPress={() => setActionFor(m)}
                 onReply={
                   canReply && !closed && canQuote(m, conversation?.channel)
                     ? () => {
@@ -453,7 +481,7 @@ export default function ChatThreadPage() {
             }}
             rows={1}
             placeholder="พิมพ์ข้อความ..."
-            className="max-h-32 min-h-[44px] min-w-0 flex-1 resize-none rounded-3xl bg-gray-100 px-4 py-2.5 text-[17px] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-navy/30"
+            className="min-h-[44px] min-w-0 flex-1 resize-none rounded-3xl bg-gray-100 px-4 py-2.5 text-[17px] focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-navy/30"
           />
           <button
             type="submit"
@@ -473,6 +501,62 @@ export default function ChatThreadPage() {
           onDeleted={() => navigate("/chat")}
           onClose={() => setDeleteOpen(false)}
         />
+      )}
+
+      {/* เมนูกดค้างที่ข้อความ */}
+      {actionFor && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center" onClick={() => setActionFor(null)}>
+          <div className="absolute inset-0 bg-black/30" />
+          <div className="relative w-full max-w-md rounded-t-3xl bg-white p-4 pb-7 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <p className="mb-3 line-clamp-2 px-1 text-sm text-gray-500">{actionFor.text || "[ข้อความ]"}</p>
+            <div className="divide-y divide-gray-100 overflow-hidden rounded-2xl ring-1 ring-gray-100">
+              {canReply && !closed && canQuote(actionFor, conversation?.channel) && (
+                <button
+                  className="block w-full px-4 py-3.5 text-left text-[15px] active:bg-gray-50"
+                  onClick={() => {
+                    setReplyTo(actionFor);
+                    setActionFor(null);
+                    textRef.current?.focus();
+                  }}
+                >
+                  ↩ ตอบกลับ
+                </button>
+              )}
+              {actionFor.text && (
+                <button
+                  className="block w-full px-4 py-3.5 text-left text-[15px] active:bg-gray-50"
+                  onClick={async () => {
+                    const t = actionFor.text || "";
+                    setActionFor(null);
+                    try {
+                      await navigator.clipboard.writeText(t);
+                    } catch {
+                      // เบราว์เซอร์เก่า: ใช้วิธีสำรอง
+                      const ta = document.createElement("textarea");
+                      ta.value = t;
+                      document.body.appendChild(ta);
+                      ta.select();
+                      document.execCommand("copy");
+                      ta.remove();
+                    }
+                    setToast("คัดลอกแล้ว");
+                    setTimeout(() => setToast(null), 1500);
+                  }}
+                >
+                  📋 คัดลอก
+                </button>
+              )}
+            </div>
+            <button onClick={() => setActionFor(null)} className="mt-3 w-full py-2 text-sm text-gray-500">
+              ยกเลิก
+            </button>
+          </div>
+        </div>
+      )}
+      {toast && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-28 z-50 flex justify-center">
+          <span className="rounded-full bg-gray-900/85 px-4 py-2 text-sm text-white">{toast}</span>
+        </div>
       )}
 
       {stickerOpen && <StickerPicker sending={sending} onPick={sendSticker} onClose={() => setStickerOpen(false)} />}
@@ -565,16 +649,17 @@ function jumpToMessage(id: number) {
   setTimeout(() => el.classList.remove("bg-amber-100"), 1500);
 }
 
-function MessageBubble({ m, onReply }: { m: ChatMessage; onReply?: () => void }) {
+function MessageBubble({ m, onReply, onLongPress }: { m: ChatMessage; onReply?: () => void; onLongPress?: () => void }) {
   const time = new Date(m.created_at).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" });
   const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // มือถือ: กดค้าง 0.5 วิ = ตอบกลับ
-  const touchHandlers = onReply
+  // มือถือ: กดค้าง 0.5 วิ = เมนู ตอบกลับ / คัดลอก (แบบ LINE)
+  const touchHandlers = onLongPress
     ? {
         onTouchStart: () => {
           pressTimer.current = setTimeout(() => {
             navigator.vibrate?.(15);
-            onReply();
+            onLongPress();
           }, 500);
         },
         onTouchEnd: () => pressTimer.current && clearTimeout(pressTimer.current),
@@ -608,7 +693,7 @@ function MessageBubble({ m, onReply }: { m: ChatMessage; onReply?: () => void })
     <div className={`group mb-1.5 flex items-end gap-1.5 ${out ? "justify-end" : "justify-start"}`}>
       {out && replyButton}
       {out && <span className="mb-0.5 text-[12px] text-gray-400">{time}</span>}
-      <div className="max-w-[78%] select-none sm:select-auto" {...touchHandlers}>
+      <div className="max-w-[78%] [-webkit-touch-callout:none] select-none md:select-text" onContextMenu={(e) => onLongPress && e.preventDefault()} {...touchHandlers}>
         {quote && (
           <button
             type="button"
