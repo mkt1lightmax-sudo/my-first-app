@@ -46,6 +46,16 @@ const toneClasses = {
 export default function DashboardPage() {
   const { staff } = useAuth();
   const [jobs, setJobs] = useState<Appointment[] | null>(null);
+  const canChat = can(staff, "chat.view");
+  const [chatUnread, setChatUnread] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!canChat) return;
+    api
+      .get<{ ok: true; unread: number }>("/chat/unread-count")
+      .then((d) => setChatUnread(d.unread))
+      .catch(() => setChatUnread(0));
+  }, [canChat]);
 
   useEffect(() => {
     // งานย้อนหลัง 60 วัน + อนาคต (ใช้ทั้งคิวงานและนับงานที่ต้องปิด)
@@ -58,48 +68,62 @@ export default function DashboardPage() {
 
   // คิวงาน 5 งานถัดไป — งานที่เลยเวลาจบแล้วหายจากรายการ (ไปนับใน "ต้องปิดงาน")
   const now = Date.now();
-  const upcoming = jobs
+  const toClose = (jobs ?? []).filter((a) => isOverdue(a, now)).length;
+  const pending = jobs
     ? jobs
         .filter((a) => a.status === "scheduled" && new Date(a.scheduled_end).getTime() >= now)
         .sort((a, b) => a.scheduled_start.localeCompare(b.scheduled_start))
-        .slice(0, 5)
     : null;
-  const toClose = (jobs ?? []).filter((a) => isOverdue(a, now)).length;
+  const upcoming = pending ? pending.slice(0, 5) : null;
+  const today = new Date().toLocaleDateString("th-TH", { weekday: "short", day: "numeric", month: "short" });
+
+  const menu = actionCards.filter((card) => !card.permission || can(staff, card.permission));
+
+  const stats = [
+    { key: "pending", label: "รอทำ", value: pending?.length, to: "/appointments", alert: false, color: "text-brand-navy" },
+    { key: "close", label: "ต้องปิด", value: jobs ? toClose : undefined, to: "/appointments", alert: toClose > 0, color: "text-[#9A5B23]" },
+    ...(canChat
+      ? [{ key: "chat", label: "แชทใหม่", value: chatUnread ?? undefined, to: "/chat", alert: false, color: chatUnread ? "text-brand-red" : "text-gray-400" }]
+      : []),
+  ];
 
   return (
     <div>
-      <h1 className="text-2xl font-bold text-brand-navy">สวัสดีค่ะ{staff ? ` ${staff.name}` : ""}</h1>
-      <p className="mt-1 text-gray-500">วันนี้ต้องการทำรายการอะไร?</p>
+      <p className="text-xs text-gray-400">{today}</p>
+      <h1 className="text-xl font-bold text-brand-navy">สวัสดีค่ะ{staff ? ` ${staff.name}` : ""}</h1>
 
-      <div className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-3">
-        {actionCards.filter((card) => !card.permission || can(staff, card.permission)).map((card) => {
+      {/* ตัวเลขสรุปแถวบาง — กดไปหน้านั้นได้ / "ต้องปิด" เป็นสีส้มอ่อนเฉพาะตอนมีงานค้าง */}
+      <div className={`mt-3 grid gap-2 ${stats.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
+        {stats.map((st) => (
+          <Link
+            key={st.key}
+            to={st.to}
+            className={`flex items-center justify-between rounded-xl border px-3 py-2 ${
+              st.alert ? "border-[#F0D9C2] bg-[#FBEFE3]" : "border-gray-200 bg-white"
+            }`}
+          >
+            <span className={`text-xs ${st.alert ? "text-[#9A5B23]" : "text-gray-500"}`}>{st.label}</span>
+            <span className={`text-base font-semibold ${st.key === "close" && !st.alert ? "text-gray-400" : st.color}`}>
+              {st.value ?? "–"}
+            </span>
+          </Link>
+        ))}
+      </div>
+
+      {/* เมนูแถวเดียว 4 ปุ่ม (สีเดิม) */}
+      <div className={`mt-4 grid gap-2 ${menu.length === 3 ? "grid-cols-3" : "grid-cols-4"}`}>
+        {menu.map((card) => {
           const tone = toneClasses[card.tone];
           return (
-            <Link
-              key={card.to}
-              to={card.to}
-              className={`flex flex-col items-start gap-3 rounded-2xl ${tone.bg} p-4 transition hover:brightness-95`}
-            >
-              <card.icon className={`h-9 w-9 ${tone.text}`} />
-              <div>
-                <div className={`font-semibold ${tone.text}`}>{card.label}</div>
-                <div className="mt-0.5 text-xs text-gray-500">{card.subtitle}</div>
-              </div>
+            <Link key={card.to} to={card.to} className="flex flex-col items-center gap-1 text-center">
+              <span className={`flex h-14 w-full items-center justify-center rounded-2xl ${tone.bg} transition hover:brightness-95`}>
+                <card.icon className={`h-7 w-7 ${tone.text}`} />
+              </span>
+              <span className="text-xs text-gray-600">{card.label}</span>
             </Link>
           );
         })}
       </div>
-
-      {/* เตือนงานที่เลยเวลาแล้วแต่ยังไม่ปิด (ขึ้นเฉพาะตอนมี) */}
-      {toClose > 0 && (
-        <Link
-          to="/appointments"
-          className="mt-5 flex items-center justify-between rounded-2xl border border-[#F0D9C2] bg-[#FBEFE3] px-4 py-3 text-sm text-[#9A5B23]"
-        >
-          <span>⚠️ มีงานต้องปิด {toClose} งาน</span>
-          <span>›</span>
-        </Link>
-      )}
 
       <div className="mt-5 rounded-2xl border bg-white p-4">
         <div className="mb-3 flex items-baseline justify-between">
