@@ -29,7 +29,8 @@ async function loadBusy(staffIds, fromDate, toDate, excludeId = null) {
 // งานสำรวจ: ต้องเป็นช่องคิวมาตรฐาน และช่างต้องว่าง (ยกเว้นแอดมิน/ผู้ช่วยแอดมินเลือก "เวลาอื่น")
 // คืนข้อความ error หรือ null ถ้าผ่าน
 async function checkSurveyBooking(staff, appt, { override, excludeId }) {
-  if (appt.type !== "site_survey" || appt.status === "cancelled") return null;
+  // เช็กคิวเฉพาะงานที่ยังนัดอยู่ — ปิดงาน (เสร็จ/ยกเลิก/เลื่อน) ไม่ต้องเช็ก
+  if (appt.type !== "site_survey" || (appt.status && appt.status !== "scheduled")) return null;
   const allowOverride = Boolean(override) && can(staff, "appointments.override");
   if (allowOverride) return null;
   if (!slots.isStandardSlot(appt.scheduled_start, appt.scheduled_end)) {

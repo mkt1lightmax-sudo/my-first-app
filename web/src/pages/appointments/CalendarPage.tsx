@@ -12,6 +12,7 @@ import {
   formatTime,
   dateKey,
   TIME_OFF_LABELS,
+  isOverdue,
   type Appointment,
   type TimeOff,
 } from "../../lib/appointments";
@@ -128,6 +129,7 @@ export default function CalendarPage() {
             const key = dateKey(date);
             const dayTypes = APPOINTMENT_TYPES.filter((t) => appointmentsByDate.get(key)?.some((a) => a.type === t));
             const hasOff = timeOff.some((t) => t.off_date === key);
+            const hasOverdue = appointmentsByDate.get(key)?.some((a) => isOverdue(a));
             const isToday = key === todayKey;
             const isSelected = key === selectedDate;
             return (
@@ -139,6 +141,10 @@ export default function CalendarPage() {
                 }`}
               >
                 {date.getDate()}
+                {/* มีงานเลยกำหนดยังไม่ปิด */}
+                {hasOverdue && (
+                  <span className="absolute right-1 top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#E9B98A] text-[9px] font-bold text-white">!</span>
+                )}
                 {(dayTypes.length > 0 || hasOff) && (
                   <span className="absolute bottom-1.5 left-1/2 flex -translate-x-1/2 items-center gap-0.5">
                     {dayTypes.map((t) => (
@@ -164,6 +170,10 @@ export default function CalendarPage() {
           <span className="flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-full border-2 border-[#C98B8B]" />
             มีคนหยุด
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="flex h-3 w-3 items-center justify-center rounded-full bg-[#E9B98A] text-[8px] font-bold text-white">!</span>
+            งานยังไม่ปิด
           </span>
         </div>
       </div>

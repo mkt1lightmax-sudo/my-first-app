@@ -136,3 +136,22 @@ export function formatJobRange(a: Pick<Appointment, "scheduled_start" | "schedul
     : `${day(s, { day: "numeric", month: "short" })} – ${day(e, { day: "numeric", month: "short", year: "numeric" })}`;
   return `${range} · ${days} วัน (${times})`;
 }
+
+// งานเลยกำหนด = เลยเวลาจบแล้ว แต่ยัง "นัดหมายแล้ว" (ยังไม่มีใครปิดงาน)
+export const isOverdue = (a: Appointment, now = Date.now()) => a.status === "scheduled" && new Date(a.scheduled_end).getTime() < now;
+
+// หัวข้อวัน: วันนี้ / พรุ่งนี้ / เมื่อวาน / อ. 9 ธ.ค. 2569
+export function dayHeading(key: string) {
+  const today = new Date();
+  const t = dateKey(today);
+  const tm = new Date(today);
+  tm.setDate(today.getDate() + 1);
+  const yd = new Date(today);
+  yd.setDate(today.getDate() - 1);
+  const label = new Date(`${key}T00:00:00`).toLocaleDateString("th-TH", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+  if (key === t) return `วันนี้ · ${label}`;
+  if (key === dateKey(tm)) return `พรุ่งนี้ · ${label}`;
+  if (key === dateKey(yd)) return `เมื่อวาน · ${label}`;
+  return label;
+}
+
