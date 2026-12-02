@@ -261,7 +261,7 @@ router.get("/", requireAuth, async (req, res) => {
     `SELECT a.*, s.name AS assigned_staff_name, s.role AS assigned_staff_role,
             sv.customer_code, cs.name AS sales_name, fp.name AS survey_fee_paid_by_name,
             sv.latitude AS survey_latitude, sv.longitude AS survey_longitude, sv.map_url AS survey_map_url,
-            cv.name AS cover_name
+            cv.name AS cover_name, cb.name AS closed_by_name
      FROM appointments a
      LEFT JOIN staff s ON s.id = a.assigned_staff_id
      LEFT JOIN surveys sv ON sv.id = a.survey_id
@@ -270,6 +270,7 @@ router.get("/", requireAuth, async (req, res) => {
      LEFT JOIN staff_time_off tof ON tof.staff_id = a.assigned_staff_id AND tof.cover_staff_id IS NOT NULL
           AND tof.off_date = (a.scheduled_start AT TIME ZONE 'Asia/Bangkok')::date
      LEFT JOIN staff cv ON cv.id = tof.cover_staff_id
+     LEFT JOIN staff cb ON cb.id = a.closed_by
      ${where}
      ORDER BY a.scheduled_start ASC`,
     params
@@ -282,7 +283,7 @@ router.get("/:id", requireAuth, async (req, res) => {
     `SELECT a.*, s.name AS assigned_staff_name, s.role AS assigned_staff_role,
             sv.customer_code, cs.name AS sales_name, fp.name AS survey_fee_paid_by_name,
             sv.latitude AS survey_latitude, sv.longitude AS survey_longitude, sv.map_url AS survey_map_url,
-            cv.name AS cover_name
+            cv.name AS cover_name, cb.name AS closed_by_name
      FROM appointments a
      LEFT JOIN staff s ON s.id = a.assigned_staff_id
      LEFT JOIN surveys sv ON sv.id = a.survey_id
@@ -291,6 +292,7 @@ router.get("/:id", requireAuth, async (req, res) => {
      LEFT JOIN staff_time_off tof ON tof.staff_id = a.assigned_staff_id AND tof.cover_staff_id IS NOT NULL
           AND tof.off_date = (a.scheduled_start AT TIME ZONE 'Asia/Bangkok')::date
      LEFT JOIN staff cv ON cv.id = tof.cover_staff_id
+     LEFT JOIN staff cb ON cb.id = a.closed_by
      WHERE a.id = $1`,
     [req.params.id]
   );
@@ -318,6 +320,29 @@ router.put("/:id/location", requireAuth, async (req, res) => {
   await query("UPDATE appointments SET latitude = $2, longitude = $3, map_url = $4, updated_at = now() WHERE id = $1", [a.id, p.lat, p.lng, url]);
   if (a.survey_id) await location.saveSurveyLocation(a.survey_id, req.staff.id, p);
   res.json({ ok: true, location: { latitude: p.lat, longitude: p.lng, map_url: url } });
+});
+
+// ปิดงาน (เสร็จสิ้น / ยกเลิก) — เจ้าของ, แอดมิน, ผู้ช่วยแอดมิน หรือคนที่ได้รับมอบหมายงานนี้ (รวมคนที่รับฝากงานวันนี้)
+// body: { status: "completed" | "cancelled" }
+router.post("/:id/close", requireAuth, async (req, res) => {
+  const status = req.body?.status;
+  if (!["completed", "cancelled"].includes(status)) return res.status(400).json({ ok: false, error: "สถานะไม่ถูกต้อง" });
+  const a = (await query("SELECT id, assigned_staff_id, status FROM appointments WHERE id = $1", [req.params.id])).rows[0];
+  if (!a) return res.status(404).json({ ok: false, error: "appointment not found" });
+  const mine = [req.staff.id, ...(req.staff.coveringIds || [])].includes(a.assigned_staff_id);
+  const isManager = can(req.staff, "appointments.editAny");
+  // ยกเลิกงาน = เรื่องของธุรกิจ ให้เฉพาะเจ้าของ / แอดมิน / ผู้ช่วยแอดมิน — คนทำงานกด "เสร็จสิ้น" ได้อย่างเดียว
+  if (status === "cancelled" && !isManager) {
+    return res.status(403).json({ ok: false, error: "ยกเลิกงานได้เฉพาะเจ้าของและแอดมิน" });
+  }
+  if (!isManager && !mine) {
+    return res.status(403).json({ ok: false, error: "ปิดงานได้เฉพาะแอดมิน หรือคนที่ได้รับมอบหมายงานนี้" });
+  }
+  const r = await query(
+    "UPDATE appointments SET status = $2, closed_by = $3, closed_at = now(), updated_at = now() WHERE id = $1 RETURNING *",
+    [a.id, status, req.staff.id]
+  );
+  res.json({ ok: true, appointment: r.rows[0] });
 });
 
 router.patch("/:id", requireAuth, async (req, res) => {
@@ -379,6 +404,13 @@ router.patch("/:id", requireAuth, async (req, res) => {
   }
   if (setClauses.length === 0) {
     return res.status(400).json({ ok: false, error: "no fields to update" });
+  }
+  // เปลี่ยนสถานะเป็นเสร็จ/ยกเลิก → บันทึกคนปิดงาน / กลับเป็นนัดหมาย → ล้าง
+  if ("status" in req.body && req.body.status !== existing.rows[0].status) {
+    const closing = ["completed", "cancelled"].includes(req.body.status);
+    params.push(closing ? req.staff.id : null);
+    setClauses.push(`closed_by = $${params.length}`);
+    setClauses.push(closing ? "closed_at = now()" : "closed_at = NULL");
   }
   params.push(new Date());
   setClauses.push(`updated_at = $${params.length}`);

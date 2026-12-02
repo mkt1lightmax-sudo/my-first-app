@@ -72,6 +72,9 @@ export default function AppointmentFormPage() {
   const [end, setEnd] = useState("");
   const [assignedStaffId, setAssignedStaffId] = useState("");
   const [status, setStatus] = useState<AppointmentStatus>("scheduled");
+  // ปิดงาน: ข้อมูลงานที่โหลดมา (เวลาเริ่ม / ใครปิด)
+  const [loaded, setLoaded] = useState<Appointment | null>(null);
+  const [closing, setClosing] = useState(false);
   const [notes, setNotes] = useState("");
   // ค่าสำรวจ (เฉพาะนัดสำรวจหน้างาน)
   const canFee = can(staff, "appointments.fee");
@@ -130,6 +133,7 @@ export default function AppointmentFormPage() {
       setAssignedStaffId(a.assigned_staff_id ? String(a.assigned_staff_id) : "");
       setLoadedAssignedId(a.assigned_staff_id ?? null);
       setStatus(a.status);
+      setLoaded(a);
       setNotes(a.notes ?? "");
       setSurveyFee(a.survey_fee != null ? String(Number(a.survey_fee)) : "");
       setFeePaid(Boolean(a.survey_fee_paid));
@@ -241,12 +245,69 @@ export default function AppointmentFormPage() {
   // สร้างใหม่: ต้องมีสิทธิ์สร้าง / แก้ไข: ต้องมีสิทธิ์แก้ทุกงาน หรือเป็นงานของตัวเอง
   const readOnly = isEditing ? !canEditAppointment(staff, loadedAssignedId) : !can(staff, "appointments.create");
 
+  async function closeJob(next: "completed" | "cancelled") {
+    if (!loaded) return;
+    const label = next === "completed" ? "เสร็จสิ้น" : "ยกเลิก";
+    if (!window.confirm(`ปิดงาน "${loaded.customer_name}" เป็น "${label}"?`)) return;
+    setClosing(true);
+    try {
+      await api.post(`/appointments/${loaded.id}/close`, { status: next });
+      const d = await api.get<{ ok: true; appointment: Appointment }>(`/appointments/${loaded.id}`);
+      setLoaded(d.appointment);
+      setStatus(d.appointment.status);
+    } catch (err) {
+      window.alert(err instanceof ApiError ? err.message : "ปิดงานไม่สำเร็จ");
+    } finally {
+      setClosing(false);
+    }
+  }
+
   const inputClass = "w-full rounded-lg border px-3 py-2 text-sm";
   const labelClass = "mb-1 block text-sm text-gray-700";
 
   return (
     <div>
-      <h1 className="mb-4 text-xl font-semibold text-gray-900">{isEditing ? "แก้ไขนัดหมาย" : "สร้างนัดหมาย"}</h1>
+      <h1 className="mb-4 text-xl font-semibold text-gray-900">{isEditing ? "รายละเอียดงาน" : "สร้างนัดหมาย"}</h1>
+
+      {/* ปิดงาน: ถึงวันงานแล้ว → ทำเสร็จกดปิดงาน (เจ้าของ / แอดมิน / ผู้ช่วยแอดมิน / เจ้าของงาน), ยกเลิกเฉพาะเจ้าของและแอดมิน */}
+      {loaded && loaded.status === "scheduled" && new Date(loaded.scheduled_start).getTime() <= Date.now() &&
+        (can(staff, "appointments.editAny") || loaded.assigned_staff_id === staff?.id) && (
+          <div className="mb-4 rounded-2xl border border-[#F0D9C2] bg-[#FBEFE3] p-4">
+            <p className="mb-3 text-sm text-[#9A5B23]">
+              {new Date(loaded.scheduled_end).getTime() < Date.now() ? "งานนี้เลยเวลาแล้ว ยังไม่ได้ปิดงาน" : "งานนี้ถึงวันแล้ว"} — ทำเสร็จแล้วกดปิดงาน
+            </p>
+            <button
+              type="button"
+              onClick={() => closeJob("completed")}
+              disabled={closing}
+              className="w-full rounded-xl bg-[#4C6B57] py-3 text-sm font-semibold text-white disabled:opacity-50"
+            >
+              {closing ? "กำลังบันทึก..." : "✓ ทำเสร็จแล้ว — ปิดงาน"}
+            </button>
+            {can(staff, "appointments.editAny") && (
+              <button
+                type="button"
+                onClick={() => closeJob("cancelled")}
+                disabled={closing}
+                className="mt-2 w-full rounded-xl border border-gray-300 bg-white py-2.5 text-sm text-gray-600 disabled:opacity-50"
+              >
+                ยกเลิกงาน
+              </button>
+            )}
+          </div>
+        )}
+      {loaded && (loaded.status === "completed" || loaded.status === "cancelled") && (
+        <div className={`mb-4 rounded-2xl p-3 text-sm ${loaded.status === "completed" ? "bg-[#EDF4EF] text-[#4C6B57]" : "bg-gray-100 text-gray-600"}`}>
+          {loaded.status === "completed" ? "✓ งานเสร็จแล้ว" : "งานนี้ถูกยกเลิก"}
+          {loaded.closed_by_name && (
+            <span>
+              {" "}
+              · ปิดงานโดย {loaded.closed_by_name}
+              {loaded.closed_at && ` · ${new Date(loaded.closed_at).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" })}`}
+            </span>
+          )}
+        </div>
+      )}
 
       {readOnly && (
         <p className="mb-3 rounded-lg bg-gray-100 p-3 text-sm text-gray-600">คุณดูงานนี้ได้อย่างเดียว แก้ไขไม่ได้</p>

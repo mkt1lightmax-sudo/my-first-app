@@ -24,7 +24,8 @@ type Tab = "upcoming" | "overdue" | "done";
 
 export default function AppointmentsListPage() {
   const { staff } = useAuth();
-  const canClose = can(staff, "appointments.editAny");
+  // ปิดงานได้: แอดมิน / ผู้ช่วยแอดมิน / เจ้าของ หรือคนที่ได้รับมอบหมายงานนั้น
+  const canCloseJob = (a: Appointment) => can(staff, "appointments.editAny") || a.assigned_staff_id === staff?.id;
   const [appointments, setAppointments] = useState<Appointment[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("upcoming");
@@ -65,7 +66,7 @@ export default function AppointmentsListPage() {
     if (!window.confirm(`เปลี่ยนงาน "${a.customer_name}" เป็น "${label}"?`)) return;
     setClosingId(a.id);
     try {
-      await api.patch(`/appointments/${a.id}`, { status });
+      await api.post(`/appointments/${a.id}/close`, { status });
       load();
     } catch (err) {
       window.alert(err instanceof ApiError ? err.message : "เปลี่ยนสถานะไม่สำเร็จ");
@@ -188,7 +189,8 @@ export default function AppointmentsListPage() {
                     </div>
                     <ChevronRightIcon className="h-5 w-5 flex-shrink-0 text-gray-300" />
                   </Link>
-                  {tab === "overdue" && canClose && (
+                  {/* ปิดงาน: งานเลยกำหนด หรืองานที่เริ่มแล้ว (ทำวันนี้) */}
+                  {a.status === "scheduled" && new Date(a.scheduled_start).getTime() <= Date.now() && canCloseJob(a) && (
                     <div className="flex border-t border-gray-100 text-sm">
                       <button
                         onClick={() => closeJob(a, "completed")}
@@ -197,6 +199,7 @@ export default function AppointmentsListPage() {
                       >
                         ✓ เสร็จสิ้น
                       </button>
+                      {can(staff, "appointments.editAny") && (
                       <button
                         onClick={() => closeJob(a, "cancelled")}
                         disabled={closingId === a.id}
@@ -204,6 +207,7 @@ export default function AppointmentsListPage() {
                       >
                         ยกเลิก
                       </button>
+                      )}
                     </div>
                   )}
                 </div>

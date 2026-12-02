@@ -5,8 +5,8 @@
   --color-brand-navy-light: #2d3a7a;
   --color-brand-red: #e0342e;
 
-  /* ฟอนต์ไทยแบบไม่มีหัว ดูทันสมัย — ใช้ทั้งแอป */
-  --font-sans: "IBM Plex Sans Thai", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* ฟอนต์ไทยไม่มีหัว Anuphan (คล้าย Sukhumvit, ฟรีจาก Google Fonts) — ใช้ทั้งแอป ทุกเครื่องเห็นเหมือนกัน */
+  --font-sans: "Anuphan", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 /* เส้นขอบเริ่มต้นเป็นสีเทาอ่อน (Tailwind v4 ใช้สีตัวอักษร = เส้นดำหนา ดูเชย) — แบบเดียวกับ LINE OA */

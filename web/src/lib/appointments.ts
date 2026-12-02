@@ -36,6 +36,8 @@ export type Appointment = {
   survey_longitude?: number | null;
   survey_map_url?: string | null;
   cover_name?: string | null; // คนที่รับฝากงานแทนผู้รับผิดชอบ (ผู้รับผิดชอบหยุดวันนั้น)
+  closed_by_name?: string | null; // ใครปิดงาน (เสร็จสิ้น / ยกเลิก)
+  closed_at?: string | null;
   customer_code?: string | null; // รหัสลูกค้า (ถ้างานผูกกับลูกค้า)
   sales_name?: string | null; // เซลที่ดูแลลูกค้า
   survey_fee?: string | number | null; // ค่าสำรวจ (บาท)
