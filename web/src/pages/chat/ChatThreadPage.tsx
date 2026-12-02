@@ -28,7 +28,8 @@ export default function ChatThreadPage() {
   // ข้อความที่กำลังตอบกลับ (Reply)
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [infoOpen, setInfoOpen] = useState(false); // มือถือ: กางแถบข้อมูลลูกค้า/ทิกเก็ต
-  const [actionFor, setActionFor] = useState<ChatMessage | null>(null); // กดค้างที่ข้อความ → เมนูตอบกลับ / คัดลอก
+  // กดค้างที่ข้อความ → แถบเมนูเล็ก (ตอบกลับ / คัดลอก) ลอยเหนือข้อความนั้น
+  const [actionFor, setActionFor] = useState<{ m: ChatMessage; rect: DOMRect } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   // ช่องพิมพ์สูงตามข้อความ สูงสุดประมาณ 5 บรรทัด แล้วค่อยเลื่อนในช่อง
@@ -378,7 +379,7 @@ export default function ChatThreadPage() {
               {newDay && <DateDivider iso={m.created_at} />}
               <MessageBubble
                 m={m}
-                onLongPress={() => setActionFor(m)}
+                onLongPress={(rect) => setActionFor({ m, rect })}
                 onReply={
                   canReply && !closed && canQuote(m, conversation?.channel)
                     ? () => {
@@ -503,31 +504,42 @@ export default function ChatThreadPage() {
         />
       )}
 
-      {/* เมนูกดค้างที่ข้อความ */}
-      {actionFor && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center" onClick={() => setActionFor(null)}>
-          <div className="absolute inset-0 bg-black/30" />
-          <div className="relative w-full max-w-md rounded-t-3xl bg-white p-4 pb-7 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            <p className="mb-3 line-clamp-2 px-1 text-sm text-gray-500">{actionFor.text || "[ข้อความ]"}</p>
-            <div className="divide-y divide-gray-100 overflow-hidden rounded-2xl ring-1 ring-gray-100">
-              {canReply && !closed && canQuote(actionFor, conversation?.channel) && (
+      {/* เมนูกดค้างที่ข้อความ: แถบเล็กสีเข้ม ลอยเหนือข้อความ (ชิดบนจอ → ไปอยู่ใต้ข้อความ) */}
+      {actionFor && (() => {
+        const { m: am, rect } = actionFor;
+        const canQuoteIt = canReply && !closed && canQuote(am, conversation?.channel);
+        const menuW = (canQuoteIt ? 104 : 0) + (am.text ? 96 : 0);
+        if (!menuW) return null;
+        const left = Math.min(Math.max(8, rect.left + rect.width / 2 - menuW / 2), window.innerWidth - menuW - 8);
+        const above = rect.top > 70;
+        const top = above ? rect.top - 52 : rect.bottom + 8;
+        const close = () => setActionFor(null);
+        return (
+          <div className="fixed inset-0 z-50" onClick={close} onTouchMove={close}>
+            <div
+              className="absolute flex overflow-hidden rounded-full bg-gray-900/90 text-sm text-white shadow-lg backdrop-blur"
+              style={{ left, top }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {canQuoteIt && (
                 <button
-                  className="block w-full px-4 py-3.5 text-left text-[15px] active:bg-gray-50"
+                  className="flex items-center gap-1.5 px-4 py-2.5 active:bg-white/10"
                   onClick={() => {
-                    setReplyTo(actionFor);
-                    setActionFor(null);
+                    setReplyTo(am);
+                    close();
                     textRef.current?.focus();
                   }}
                 >
-                  ↩ ตอบกลับ
+                  <span aria-hidden>↩</span> ตอบกลับ
                 </button>
               )}
-              {actionFor.text && (
+              {canQuoteIt && am.text && <span className="my-2 w-px bg-white/20" />}
+              {am.text && (
                 <button
-                  className="block w-full px-4 py-3.5 text-left text-[15px] active:bg-gray-50"
+                  className="flex items-center gap-1.5 px-4 py-2.5 active:bg-white/10"
                   onClick={async () => {
-                    const t = actionFor.text || "";
-                    setActionFor(null);
+                    const t = am.text || "";
+                    close();
                     try {
                       await navigator.clipboard.writeText(t);
                     } catch {
@@ -543,16 +555,18 @@ export default function ChatThreadPage() {
                     setTimeout(() => setToast(null), 1500);
                   }}
                 >
-                  📋 คัดลอก
+                  <span aria-hidden>⧉</span> คัดลอก
                 </button>
               )}
             </div>
-            <button onClick={() => setActionFor(null)} className="mt-3 w-full py-2 text-sm text-gray-500">
-              ยกเลิก
-            </button>
+            {/* กรอบเน้นข้อความที่กดค้าง */}
+            <div
+              className="pointer-events-none absolute rounded-2xl ring-2 ring-brand-navy/30"
+              style={{ left: rect.left - 3, top: rect.top - 3, width: rect.width + 6, height: rect.height + 6 }}
+            />
           </div>
-        </div>
-      )}
+        );
+      })()}
       {toast && (
         <div className="pointer-events-none fixed inset-x-0 bottom-28 z-50 flex justify-center">
           <span className="rounded-full bg-gray-900/85 px-4 py-2 text-sm text-white">{toast}</span>
@@ -649,17 +663,17 @@ function jumpToMessage(id: number) {
   setTimeout(() => el.classList.remove("bg-amber-100"), 1500);
 }
 
-function MessageBubble({ m, onReply, onLongPress }: { m: ChatMessage; onReply?: () => void; onLongPress?: () => void }) {
+function MessageBubble({ m, onReply, onLongPress }: { m: ChatMessage; onReply?: () => void; onLongPress?: (rect: DOMRect) => void }) {
   const time = new Date(m.created_at).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" });
   const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // มือถือ: กดค้าง 0.5 วิ = ตอบกลับ
-  // มือถือ: กดค้าง 0.5 วิ = เมนู ตอบกลับ / คัดลอก (แบบ LINE)
+  // มือถือ: กดค้าง 0.5 วิ = แถบเมนูเล็ก ตอบกลับ / คัดลอก ลอยเหนือข้อความ
   const touchHandlers = onLongPress
     ? {
-        onTouchStart: () => {
+        onTouchStart: (e: React.TouchEvent<HTMLDivElement>) => {
+          const el = e.currentTarget;
           pressTimer.current = setTimeout(() => {
             navigator.vibrate?.(15);
-            onLongPress();
+            onLongPress(el.getBoundingClientRect());
           }, 500);
         },
         onTouchEnd: () => pressTimer.current && clearTimeout(pressTimer.current),
