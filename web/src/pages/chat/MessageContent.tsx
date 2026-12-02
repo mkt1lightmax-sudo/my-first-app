@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { ChatMessage } from "../../lib/chat";
+import { saveUrl } from "./mediaActions";
 
 // แสดงเนื้อหาข้อความตามชนิด: ข้อความ / รูป / สติกเกอร์ / วิดีโอ / เสียง / ไฟล์ / แผนที่
 // ไฟล์จริงดึงผ่าน /api/chat/messages/:id/content (เซิร์ฟเวอร์เราไปดึงจาก LINE / Meta ให้)
@@ -175,6 +176,15 @@ function ChatImage({ src }: { src: string }) {
           <div className="flex flex-shrink-0 items-center justify-between gap-4 p-4 text-sm text-white">
             <span className="text-white/60">{fullWidth ? "แตะรูปเพื่อย่อให้พอดีจอ" : "แตะรูปเพื่อขยายเต็มความกว้าง"}</span>
             <div className="flex gap-4">
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  saveUrl(src, `lightmax-${Date.now()}.jpg`).catch((err) => window.alert(err instanceof Error ? err.message : "บันทึกไม่สำเร็จ"));
+                }}
+                className="underline"
+              >
+                ⬇ บันทึก / แชร์
+              </button>
               <a href={src} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="underline">
                 เปิดในแท็บใหม่
               </a>

@@ -46,29 +46,60 @@ function getAccount(id) {
   return query("SELECT * FROM chat_accounts WHERE id = $1", [id]).then((r) => r.rows[0]);
 }
 
+// บันทึกการเข้ามาของ LINE webhook 50 ครั้งล่าสุด (ไว้ไล่ปัญหาข้อความหาย) — เก็บเวลา ชนิด และผล ไม่เก็บเนื้อหาข้อความ
+// ดูได้ที่ตาราง app_settings key = 'line_webhook_log'
+async function logLineWebhook(entry) {
+  try {
+    await query(
+      `INSERT INTO app_settings (key, value) VALUES ('line_webhook_log', jsonb_build_array($1::jsonb))
+       ON CONFLICT (key) DO UPDATE SET
+         value = (SELECT jsonb_agg(x) FROM (SELECT x FROM jsonb_array_elements(jsonb_build_array($1::jsonb) || app_settings.value) x LIMIT 50) t),
+         updated_at = now()`,
+      [JSON.stringify({ at: new Date().toISOString(), ...entry })]
+    );
+  } catch (err) {
+    console.error("line webhook log failed:", err.message);
+  }
+}
+
 // ---------- LINE webhook: แต่ละ OA มี URL ของตัวเอง /line/webhook/<ไอดีบัญชี> ----------
 router.post("/line/webhook/:accountId", async (req, res) => {
-  const account = await getAccount(Number(req.params.accountId) || 0);
+  const accountId = Number(req.params.accountId) || 0;
+  const account = await getAccount(accountId);
   if (!account || account.channel !== "line" || !account.is_active) {
+    await logLineWebhook({ accountId, result: "account not found / inactive" });
     return res.status(404).json({ ok: false, error: "account not found" });
   }
   if (!line.verifySignature(account.line_channel_secret, req.rawBody, req.get("x-line-signature"))) {
+    await logLineWebhook({ accountId, result: "invalid signature" });
     return res.status(401).json({ ok: false, error: "invalid signature" });
   }
 
+  const events = [];
   for (const event of req.body?.events || []) {
+    const info = {
+      type: event.type,
+      source: event.source?.type,
+      hasUserId: Boolean(event.source?.userId),
+      messageType: event.message?.type,
+      redelivery: Boolean(event.deliveryContext?.isRedelivery),
+    };
     try {
-      await handleLineEvent(account, event);
+      info.result = await handleLineEvent(account, event);
     } catch (err) {
       console.error("LINE event error:", err);
+      info.result = `error: ${String(err.message || err).slice(0, 200)}`;
     }
+    events.push(info);
   }
+  await logLineWebhook({ accountId, account: account.name, events });
   res.json({ ok: true });
 });
 
 async function handleLineEvent(account, event) {
   const userId = event.source?.userId;
-  if (!userId || event.type !== "message") return;
+  if (event.type !== "message") return "ignored (not a message)";
+  if (!userId) return "ignored (no userId)";
 
   await recordMessage({
     account,
@@ -82,6 +113,7 @@ async function handleLineEvent(account, event) {
     at: new Date(event.timestamp || Date.now()),
     replyToken: event.replyToken || null,
   });
+  return "saved";
 }
 
 // ---------- Meta webhook (Messenger + Instagram ทุกเพจใช้ URL เดียวกัน) ----------
@@ -856,6 +888,123 @@ router.post("/conversations/:id/files", requireAuth, requirePermission("chat.rep
     type: "file",
     text: `[ไฟล์] ${fileName}`,
     msgMeta: { mediaToken: token, fileName, fileSize: bytes.length, ...(target ? { replyTo: replySnapshot(target) } : {}) },
+    externalId,
+  });
+  res.json({ ok: true, message });
+});
+
+// ไฟล์ของข้อความ (รูป/PDF) — ที่เราส่งเองเก็บใน chat_media, ที่ลูกค้าส่งดึงจาก LINE / Meta
+// คืน { bytes, contentType, fileName } หรือ throw (status 410 = หมดอายุ)
+async function loadMessageBytes(msg, account) {
+  if (msg.meta?.mediaToken) {
+    const m = (await query("SELECT content_type, bytes, file_name FROM chat_media WHERE token = $1", [msg.meta.mediaToken])).rows[0];
+    if (!m) throw Object.assign(new Error("gone"), { status: 410 });
+    return { bytes: m.bytes, contentType: m.content_type, fileName: m.file_name || msg.meta?.fileName || null };
+  }
+  let upstream;
+  if (msg.meta?.externalUrl || msg.meta?.url) {
+    upstream = await fetch(msg.meta.externalUrl || msg.meta.url);
+    if (!upstream.ok) throw Object.assign(new Error("upstream"), { status: upstream.status === 404 ? 410 : upstream.status });
+  } else if (account?.channel === "line" && msg.external_message_id) {
+    upstream = await line.getContent(account.line_access_token, msg.external_message_id);
+  } else {
+    throw Object.assign(new Error("no media"), { status: 410 });
+  }
+  return {
+    bytes: Buffer.from(await upstream.arrayBuffer()),
+    contentType: (upstream.headers.get("content-type") || "").split(";")[0],
+    fileName: msg.meta?.fileName || null,
+  };
+}
+
+// ส่งต่อข้อความ (ตัวอักษร / รูป / PDF) จากห้องหนึ่งไปหาลูกค้าอีกห้อง — body: { messageId }
+// ห้องปลายทาง = :id (ใช้กฎเดิม: ทิกเก็ตเปิด, บัญชีใช้ได้, Facebook ภายใน 24 ชม.)
+router.post("/conversations/:id/forward", requireAuth, requirePermission("chat.reply"), async (req, res) => {
+  const src = (
+    await query(
+      `SELECT m.id, m.message_type, m.text, m.meta, m.external_message_id, c.assigned_staff_id, c.account_id
+       FROM chat_messages m JOIN chat_conversations c ON c.id = m.conversation_id WHERE m.id = $1`,
+      [Number(req.body?.messageId) || 0]
+    )
+  ).rows[0];
+  if (!src) return res.status(404).json({ ok: false, error: "ไม่พบข้อความที่จะส่งต่อ" });
+  if (!canSeeConvo(req.staff, src)) return res.status(403).json(NOT_YOURS);
+  const kind = src.message_type;
+  if (!["text", "image", "file"].includes(kind) || (kind === "text" && !String(src.text || "").trim())) {
+    return res.status(400).json({ ok: false, error: "ส่งต่อได้เฉพาะข้อความ รูป และไฟล์ PDF" });
+  }
+
+  const ctx = await loadForSend(req, res);
+  if (!ctx) return;
+  const { convo, account } = ctx;
+  const forwardedFrom = { messageId: src.id };
+
+  // ข้อความตัวอักษร
+  if (kind === "text") {
+    let externalId = null;
+    try {
+      if (account.channel === "line") externalId = await sendLine(account, convo, src.text);
+      else externalId = await meta.send(account.meta_page_token, convo.external_user_id, src.text);
+    } catch (err) {
+      console.error("forward text error:", err);
+      return res.status(502).json({ ok: false, error: `ส่งต่อไป ${account.name} ไม่สำเร็จ` });
+    }
+    return res.json({ ok: true, message: await saveOutgoing({ convo, staff: req.staff, type: "text", text: src.text, msgMeta: { forwardedFrom }, externalId }) });
+  }
+
+  // รูป / ไฟล์: ดึงไฟล์เดิม → เก็บสำเนาไว้ที่เรา → ส่งลิงก์ให้ LINE / Meta ดึง
+  let file;
+  try {
+    file = await loadMessageBytes(src, src.account_id ? await getAccount(src.account_id) : null);
+  } catch (err) {
+    const gone = err.status === 410 || err.status === 404 || err.status === 403;
+    return res.status(gone ? 410 : 502).json({ ok: false, error: gone ? "ไฟล์นี้หมดอายุแล้ว (LINE/Facebook ลบไปแล้ว) ส่งต่อไม่ได้" : "ดึงไฟล์ไม่สำเร็จ" });
+  }
+  if (file.bytes.length > 10 * 1024 * 1024) return res.status(400).json({ ok: false, error: "ไฟล์ใหญ่เกิน 10MB" });
+  const isImage = kind === "image";
+  let contentType = file.contentType;
+  if (isImage) {
+    const isJpeg = file.bytes[0] === 0xff && file.bytes[1] === 0xd8;
+    const isPng = file.bytes.subarray(0, 4).toString("hex") === "89504e47";
+    if (!isJpeg && !isPng) return res.status(400).json({ ok: false, error: "ส่งต่อได้เฉพาะรูป JPG / PNG" });
+    contentType = isJpeg ? "image/jpeg" : "image/png";
+  } else if (file.bytes.subarray(0, 5).toString("latin1") !== "%PDF-") {
+    return res.status(400).json({ ok: false, error: "ส่งต่อไฟล์ได้เฉพาะ PDF" });
+  } else {
+    contentType = "application/pdf";
+  }
+  const fileName = isImage ? null : file.fileName || "file.pdf";
+
+  const token = crypto.randomBytes(24).toString("hex");
+  await query(
+    "INSERT INTO chat_media (token, conversation_id, content_type, bytes, size, uploaded_by, file_name) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    [token, convo.id, contentType, file.bytes, file.bytes.length, req.staff.id, fileName]
+  );
+  const proto = req.get("x-forwarded-proto") || req.protocol;
+  const url = `${proto}://${req.get("x-forwarded-host") || req.get("host")}/api/chat/media/${token}`;
+
+  let externalId = null;
+  try {
+    if (isImage) {
+      if (account.channel === "line") externalId = await sendLine(account, convo, line.imageMessage(url));
+      else externalId = await meta.sendImage(account.meta_page_token, convo.external_user_id, url);
+    } else if (account.channel === "line") {
+      externalId = await sendLine(account, convo, `📄 ${fileName}\nกดเพื่อเปิดไฟล์: ${url}`);
+    } else {
+      externalId = await meta.sendFile(account.meta_page_token, convo.external_user_id, url);
+    }
+  } catch (err) {
+    console.error("forward media error:", err);
+    await query("DELETE FROM chat_media WHERE token = $1", [token]);
+    return res.status(502).json({ ok: false, error: `ส่งต่อไป ${account.name} ไม่สำเร็จ` });
+  }
+
+  const message = await saveOutgoing({
+    convo,
+    staff: req.staff,
+    type: kind,
+    text: isImage ? "[รูปภาพ]" : `[ไฟล์] ${fileName}`,
+    msgMeta: { mediaToken: token, forwardedFrom, ...(isImage ? {} : { fileName, fileSize: file.bytes.length }) },
     externalId,
   });
   res.json({ ok: true, message });

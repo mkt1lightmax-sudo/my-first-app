@@ -11,6 +11,8 @@ import CustomerPanel from "./CustomerPanel";
 import { useAuth } from "../../context/AuthContext";
 import { can, isOwner } from "../../lib/permissions";
 import DeleteCustomerSheet from "./DeleteCustomerSheet";
+import ForwardSheet from "./ForwardSheet";
+import { hasMedia, saveMedia, shareMedia } from "./mediaActions";
 import { BookmarkIcon, CheckCircleIcon, ChevronLeftIcon, ImageIcon, MoreIcon, SendIcon } from "../../components/icons";
 import { blobToBase64, prepareImage, type PreparedImage } from "../../lib/imageResize";
 
@@ -31,6 +33,7 @@ export default function ChatThreadPage() {
   // กดค้างที่ข้อความ → แถบเมนูเล็ก (ตอบกลับ / คัดลอก) ลอยเหนือข้อความนั้น
   const [actionFor, setActionFor] = useState<{ m: ChatMessage; rect: DOMRect } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [forwardMsg, setForwardMsg] = useState<ChatMessage | null>(null); // ส่งต่อข้อความ/รูปไปห้องอื่น
   const textRef = useRef<HTMLTextAreaElement>(null);
   // ช่องพิมพ์สูงตามข้อความ สูงสุดประมาณ 5 บรรทัด แล้วค่อยเลื่อนในช่อง
   useLayoutEffect(() => {
@@ -506,62 +509,98 @@ export default function ChatThreadPage() {
         />
       )}
 
-      {/* เมนูกดค้างที่ข้อความ: แถบเล็กสีเข้ม ลอยเหนือข้อความ (ชิดบนจอ → ไปอยู่ใต้ข้อความ) */}
+      {/* เมนูกดค้าง / คลิกขวาที่ข้อความ: แถบเล็กสีเข้ม ลอยเหนือข้อความ (ชิดบนจอ → ไปอยู่ใต้ข้อความ) */}
       {actionFor && (() => {
         const { m: am, rect } = actionFor;
-        const canQuoteIt = canReply && !closed && canQuote(am, conversation?.channel);
-        const menuW = (canQuoteIt ? 104 : 0) + (am.text ? 96 : 0);
-        if (!menuW) return null;
-        const left = Math.min(Math.max(8, rect.left + rect.width / 2 - menuW / 2), window.innerWidth - menuW - 8);
-        const above = rect.top > 70;
-        const top = above ? rect.top - 52 : rect.bottom + 8;
         const close = () => setActionFor(null);
+        const flash = (t: string) => {
+          if (!t) return;
+          setToast(t);
+          setTimeout(() => setToast(null), 2000);
+        };
+        const run = async (fn: () => Promise<string>) => {
+          close();
+          try {
+            flash(await fn());
+          } catch (err) {
+            flash(err instanceof Error ? err.message : "ทำรายการไม่สำเร็จ");
+          }
+        };
+        const isText = am.message_type === "text" && Boolean(am.text);
+        const actions: { icon: string; label: string; onClick: () => void }[] = [];
+        if (canReply && !closed && canQuote(am, conversation?.channel)) {
+          actions.push({
+            icon: "↩",
+            label: "ตอบกลับ",
+            onClick: () => {
+              setReplyTo(am);
+              close();
+              textRef.current?.focus();
+            },
+          });
+        }
+        if (isText) {
+          actions.push({
+            icon: "⧉",
+            label: "คัดลอก",
+            onClick: () =>
+              run(async () => {
+                const t = am.text || "";
+                try {
+                  await navigator.clipboard.writeText(t);
+                } catch {
+                  // เบราว์เซอร์เก่า: ใช้วิธีสำรอง
+                  const ta = document.createElement("textarea");
+                  ta.value = t;
+                  document.body.appendChild(ta);
+                  ta.select();
+                  document.execCommand("copy");
+                  ta.remove();
+                }
+                return "คัดลอกแล้ว";
+              }),
+          });
+        }
+        if (hasMedia(am)) {
+          actions.push({ icon: "⬇", label: "บันทึก", onClick: () => run(() => saveMedia(am)) });
+          actions.push({ icon: "↗", label: "แชร์", onClick: () => run(() => shareMedia(am)) });
+        }
+        if (canReply && (isText || hasMedia(am))) {
+          actions.push({
+            icon: "⇢",
+            label: "ส่งต่อ",
+            onClick: () => {
+              setForwardMsg(am);
+              close();
+            },
+          });
+        }
+        if (actions.length === 0) return null;
+        const menuW = actions.length * 64 + 8;
+        const left = Math.min(Math.max(8, rect.left + rect.width / 2 - menuW / 2), window.innerWidth - menuW - 8);
+        const above = rect.top > 90;
+        const top = above ? rect.top - 66 : Math.min(rect.bottom + 8, window.innerHeight - 74);
         return (
           <div className="fixed inset-0 z-50" onClick={close} onTouchMove={close}>
             <div
-              className="absolute flex overflow-hidden rounded-full bg-gray-900/90 text-sm text-white shadow-lg backdrop-blur"
+              className="absolute flex rounded-2xl bg-gray-900/90 px-1 py-1 text-white shadow-lg backdrop-blur"
               style={{ left, top }}
               onClick={(e) => e.stopPropagation()}
             >
-              {canQuoteIt && (
+              {actions.map((a) => (
                 <button
-                  className="flex items-center gap-1.5 px-4 py-2.5 active:bg-white/10"
-                  onClick={() => {
-                    setReplyTo(am);
-                    close();
-                    textRef.current?.focus();
-                  }}
+                  key={a.label}
+                  onClick={a.onClick}
+                  className="flex w-16 flex-col items-center gap-0.5 rounded-xl py-1.5 active:bg-white/15 md:hover:bg-white/10"
                 >
-                  <span aria-hidden>↩</span> ตอบกลับ
+                  <span className="text-lg leading-none" aria-hidden>
+                    {a.icon}
+                  </span>
+                  <span className="text-[11px]">{a.label}</span>
                 </button>
-              )}
-              {canQuoteIt && am.text && <span className="my-2 w-px bg-white/20" />}
-              {am.text && (
-                <button
-                  className="flex items-center gap-1.5 px-4 py-2.5 active:bg-white/10"
-                  onClick={async () => {
-                    const t = am.text || "";
-                    close();
-                    try {
-                      await navigator.clipboard.writeText(t);
-                    } catch {
-                      // เบราว์เซอร์เก่า: ใช้วิธีสำรอง
-                      const ta = document.createElement("textarea");
-                      ta.value = t;
-                      document.body.appendChild(ta);
-                      ta.select();
-                      document.execCommand("copy");
-                      ta.remove();
-                    }
-                    setToast("คัดลอกแล้ว");
-                    setTimeout(() => setToast(null), 1500);
-                  }}
-                >
-                  <span aria-hidden>⧉</span> คัดลอก
-                </button>
-              )}
+              ))}
             </div>
-            {/* กรอบเน้นข้อความที่กดค้าง */}
+            {/* กรอบเน้นข้อความที่เลือก */}
             <div
               className="pointer-events-none absolute rounded-2xl ring-2 ring-brand-navy/30"
               style={{ left: rect.left - 3, top: rect.top - 3, width: rect.width + 6, height: rect.height + 6 }}
@@ -569,6 +608,18 @@ export default function ChatThreadPage() {
           </div>
         );
       })()}
+      {forwardMsg && conversation && (
+        <ForwardSheet
+          message={forwardMsg}
+          currentConversationId={conversation.id}
+          onClose={() => setForwardMsg(null)}
+          onDone={(t) => {
+            setForwardMsg(null);
+            setToast(t);
+            setTimeout(() => setToast(null), 2000);
+          }}
+        />
+      )}
       {toast && (
         <div className="pointer-events-none fixed inset-x-0 bottom-28 z-50 flex justify-center">
           <span className="rounded-full bg-gray-900/85 px-4 py-2 text-sm text-white">{toast}</span>
