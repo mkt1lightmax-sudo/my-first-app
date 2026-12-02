@@ -98,6 +98,8 @@ export default function ChatThreadPage() {
       if (stickToBottom.current) el.scrollTop = el.scrollHeight;
     });
     ro.observe(content);
+    // กล่องแชทเตี้ยลง (แถบ "ตอบกลับ" โผล่ / ช่องพิมพ์ขยาย) → ยังเห็นข้อความล่าสุด
+    ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
@@ -707,7 +709,17 @@ function MessageBubble({ m, onReply, onLongPress }: { m: ChatMessage; onReply?: 
     <div className={`group mb-1.5 flex items-end gap-1.5 ${out ? "justify-end" : "justify-start"}`}>
       {out && replyButton}
       {out && <span className="mb-0.5 text-[12px] text-gray-400">{time}</span>}
-      <div className="max-w-[78%] [-webkit-touch-callout:none] select-none md:select-text" onContextMenu={(e) => onLongPress && e.preventDefault()} {...touchHandlers}>
+      <div
+        className="max-w-[78%] [-webkit-touch-callout:none] select-none md:select-text"
+        // คอม: คลิกขวาที่ข้อความ = แถบเมนู ตอบกลับ / คัดลอก (มือถือบางรุ่นก็ส่ง contextmenu ตอนกดค้าง)
+        onContextMenu={(e) => {
+          if (!onLongPress) return;
+          e.preventDefault();
+          if (pressTimer.current) clearTimeout(pressTimer.current);
+          onLongPress(e.currentTarget.getBoundingClientRect());
+        }}
+        {...touchHandlers}
+      >
         {quote && (
           <button
             type="button"
