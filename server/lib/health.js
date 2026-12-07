@@ -9,7 +9,6 @@ const line = require("./line");
 
 const GRAPH = `https://graph.facebook.com/${process.env.META_GRAPH_VERSION || "v24.0"}`;
 const CHECK_EVERY_MINUTES = 30;
-const SILENCE_HOURS = 6; // ไม่มีข้อความลูกค้า LINE เข้าเลยกี่ชั่วโมง (ในเวลาทำงาน) ถึงเตือน
 const WORK_HOURS = [9, 20]; // 09:00–20:00 เวลาไทย
 
 // แจ้งเตือนเจ้าของ — key เดียวกันแจ้งได้ครั้งเดียวต่อช่วงพัก
@@ -85,11 +84,28 @@ async function runHealthCheck() {
          WHERE a.channel = 'line' AND a.is_active`
       )
     ).rows[0]?.at;
-    if (last && Date.now() - new Date(last).getTime() > SILENCE_HOURS * 3600 * 1000) {
-      const hrs = Math.floor((Date.now() - new Date(last).getTime()) / 3600000);
-      await alertOwner("line_silence", `ไม่มีข้อความลูกค้า LINE เข้าแอปมา ${hrs} ชม. แล้ว — ลองเช็กว่าใน LINE OA มีลูกค้าทักแต่ไม่เข้าแอปไหม`, 12 * 60);
+    // นับเฉพาะชั่วโมงทำงาน — กลางคืนไม่มีคนทักเป็นเรื่องปกติ (เดิมนับรวมกลางคืน ทำให้เตือนผิดตอนเช้า)
+    const workHrs = last ? workingHoursSince(new Date(last).getTime(), Date.now()) : 0;
+    if (workHrs >= SILENCE_WORK_HOURS) {
+      await alertOwner(
+        "line_silence",
+        `ไม่มีข้อความลูกค้า LINE เข้าแอปมา ${Math.floor(workHrs)} ชม. ในเวลาทำงาน — ลองเช็กว่าใน LINE OA มีลูกค้าทักแต่ไม่เข้าแอปไหม`,
+        12 * 60
+      );
     }
   }
 }
 
-module.exports = { alertOwner, runHealthCheck };
+// ชั่วโมงที่อยู่ในเวลาทำงาน (เวลาไทย) ระหว่าง from–to — ไล่ทีละ 5 นาที, ดูย้อนหลังไม่เกิน 7 วัน
+const SILENCE_WORK_HOURS = 6; // จากข้อมูลจริง 21 วัน: เงียบเกิน 4 ชม. เกิดบ่อย (8 ครั้ง) — 6 ชม. เหลือราว 1 ครั้ง/สัปดาห์
+function workingHoursSince(from, to) {
+  const STEP = 5 * 60 * 1000;
+  let mins = 0;
+  for (let t = Math.max(from, to - 7 * 86400000); t < to; t += STEP) {
+    const h = new Date(t + 7 * 3600000).getUTCHours(); // ไทย = UTC+7 ไม่มีเปลี่ยนเวลา
+    if (h >= WORK_HOURS[0] && h < WORK_HOURS[1]) mins += 5;
+  }
+  return mins / 60;
+}
+
+module.exports = { alertOwner, runHealthCheck, workingHoursSince };
