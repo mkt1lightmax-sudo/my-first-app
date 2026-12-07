@@ -67,9 +67,9 @@ export function dateKey(d: Date) {
 
 // สีประจำประเภทงาน — โทนอ่อน สุภาพ ไม่ฉูดฉาด (ใช้ในปฏิทินและรายการงาน)
 export const APPOINTMENT_TYPE_STYLES: Record<AppointmentType, { dot: string; bar: string; badge: string }> = {
-  site_survey: { dot: "bg-[#7C93B0]", bar: "border-l-[#7C93B0]", badge: "bg-[#EEF2F7] text-[#4A5F7A]" },
-  presentation: { dot: "bg-[#C4A574]", bar: "border-l-[#C4A574]", badge: "bg-[#F7F1E6] text-[#7A6440]" },
-  installation: { dot: "bg-[#86A893]", bar: "border-l-[#86A893]", badge: "bg-[#EDF4EF] text-[#4C6B57]" },
+  site_survey: { dot: "bg-[#8B76AE]", bar: "border-l-[#8B76AE]", badge: "bg-[#E6DFF0] text-[#4E3A6E] font-medium" },
+  presentation: { dot: "bg-[#B8935A]", bar: "border-l-[#B8935A]", badge: "bg-[#EFE2C8] text-[#5E4A26] font-medium" },
+  installation: { dot: "bg-[#5E8C6F]", bar: "border-l-[#5E8C6F]", badge: "bg-[#D6E8DC] text-[#2F5640] font-medium" },
 };
 
 // คิวสำรวจ (จาก /appointments/survey-slots)
