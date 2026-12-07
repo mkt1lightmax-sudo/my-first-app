@@ -3,7 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-do
 import Logo from "./Logo";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../lib/api";
-import { HomeIcon, UsersIcon, BriefcaseIcon, CalendarIcon, BellIcon, ChatIcon, UserIcon, UserPlusIcon, LogoutIcon } from "./icons";
+import { HomeIcon, UsersIcon, BriefcaseIcon, CalendarIcon, BellIcon, ChatIcon, UserIcon, UserPlusIcon, LogoutIcon, CalculatorIcon } from "./icons";
 import { staffRoleLabel } from "../lib/staff";
 import { formatNotificationTime, type Notification } from "../lib/notifications";
 import { can, isOwner } from "../lib/permissions";
@@ -170,6 +170,16 @@ export default function Layout() {
                 >
                   <ChatIcon className="h-4 w-4" />
                   บัญชีแชท (LINE / เพจ / IG)
+                </Link>
+              )}
+              {isOwner(staff) && (
+                <Link
+                  to="/quotes/settings"
+                  onClick={() => setMenuOpen(false)}
+                  className="mt-2 flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+                >
+                  <CalculatorIcon className="h-4 w-4" />
+                  ตั้งค่าใบเสนอราคา
                 </Link>
               )}
 

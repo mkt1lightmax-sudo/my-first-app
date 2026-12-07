@@ -19,6 +19,7 @@ import ChatLayout, { ChatIndex } from './pages/chat/ChatLayout'
 import PresentationPage from './pages/PresentationPage'
 import TimeOffPage from './pages/appointments/TimeOffPage'
 import SurveyTrashPage from './pages/surveys/SurveyTrashPage'
+import QuoteSettingsPage from './pages/quotes/QuoteSettingsPage'
 
 function App() {
   return (
@@ -44,6 +45,7 @@ function App() {
               <Route path="/staff" element={<StaffListPage />} />
               <Route path="/staff/new" element={<StaffFormPage />} />
               <Route path="/chat/accounts" element={<ChatAccountsPage />} />
+              <Route path="/quotes/settings" element={<QuoteSettingsPage />} />
               <Route path="/chat/report" element={<RequirePermission permission="reports.view"><ChatReportPage /></RequirePermission>} />
               <Route path="/chat" element={<ChatLayout />}>
                 <Route index element={<ChatIndex />} />

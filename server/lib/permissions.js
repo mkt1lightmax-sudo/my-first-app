@@ -21,6 +21,10 @@ const PERMISSIONS = {
   "appointments.fee": ["admin", "assistant"],                            // กรอกค่าสำรวจ / กด "จ่ายแล้ว" — เซลปิดไว้ชั่วคราว (2026-11-25) จนกว่าทีมใช้งานคล่อง เปิดคืนได้โดยเติม "sales"
   "appointments.override": ["admin", "assistant"],                     // สำรวจ: จองนอกช่องคิว / จองซ้อนได้ ("เวลาอื่น")
   "timeoff.manageAll": ["admin", "assistant"],                         // แจ้งหยุดแทนพนักงานคนอื่น
+  "quotes.view": ["admin", "assistant", "sales", "surveyor", "viewer"], // ดูใบเสนอราคา (เซล: ของตัวเอง, ผู้สำรวจ: ลูกค้าที่ได้รับงานสำรวจ — ดูอย่างเดียว)
+  "quotes.viewAll": ["admin", "assistant", "viewer"],                   // เห็นใบเสนอราคาทุกใบ
+  "quotes.create": ["admin", "assistant", "sales"],                     // สร้าง/แก้ใบ, พิมพ์ PDF (เซล: เฉพาะใบตัวเอง)
+  "quotes.editPrice": ["admin", "assistant"],                           // แก้ราคา ส่วนลด VAT เพิ่มรายการเอง เลือกสาขา (อนุมัติ/ลบ/ตั้งราคากลาง = เจ้าของเท่านั้น)
   "staff.manage": ["admin"],                              // เพิ่ม/ลบพนักงาน (แอดมินจัดการแอดมินด้วยกันไม่ได้)
 };
 
