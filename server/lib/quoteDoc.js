@@ -1,0 +1,189 @@
+// สร้าง/ตรวจข้อมูลใบเสนอราคาก่อนบันทึก — เซิร์ฟเวอร์เป็นคนตัดสินเสมอ (ไม่เชื่อตัวเลขจากหน้าเว็บ)
+// เซล: ราคา/ข้อความดึงจากการตั้งค่า, ใส่ส่วนลดไม่ได้, VAT/หมายเหตุใช้ค่ากลาง, ราคาแบบก่อน VAT เท่านั้น
+const { computeTotals, r2 } = require("./quoteCalc");
+
+class QuoteError extends Error {}
+
+const MAX_LINES = 60;
+const str = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+const num = (v, min, max) => {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return min;
+  return Math.min(max, Math.max(min, r2(n)));
+};
+
+// เบอร์ไทย 9-10 หลักขึ้นต้น 0 (รับ +66) → 081-234-5678 / 02-123-4567
+function formatThaiPhone(raw) {
+  let d = String(raw || "").replace(/[^\d+]/g, "");
+  if (d.startsWith("+66")) d = "0" + d.slice(3);
+  else if (d.startsWith("66") && d.length >= 11) d = "0" + d.slice(2);
+  d = d.replace(/\D/g, "");
+  if (!/^0\d{8,9}$/.test(d)) return null;
+  if (d.length === 10) return `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`;
+  return `${d.slice(0, 2)}-${d.slice(2, 5)}-${d.slice(5)}`;
+}
+
+function formatTaxId(raw) {
+  const d = String(raw || "").replace(/\D/g, "");
+  if (d.length !== 13) return null;
+  return `${d[0]}-${d.slice(1, 5)}-${d.slice(5, 10)}-${d.slice(10, 12)}-${d[12]}`;
+}
+
+function cleanCustomer(c = {}) {
+  const name = str(c.name, 200);
+  if (!name) throw new QuoteError("กรุณาใส่ชื่อลูกค้า");
+  const phone = formatThaiPhone(c.phone);
+  if (!phone) throw new QuoteError("เบอร์โทรไม่ถูกต้อง (เบอร์ไทย 9-10 หลัก ขึ้นต้นด้วย 0)");
+  const email = str(c.email, 120);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new QuoteError("อีเมลไม่ถูกต้อง");
+  let taxId = str(c.taxId, 30);
+  if (taxId) {
+    taxId = formatTaxId(taxId);
+    if (!taxId) throw new QuoteError("เลขผู้เสียภาษีต้องมี 13 หลัก");
+  }
+  return {
+    name,
+    phone,
+    address: str(c.address, 500),
+    email,
+    taxId,
+    regNo: str(c.regNo, 40),
+    project: str(c.project, 200),
+    sales: str(c.sales, 100),
+  };
+}
+
+const isDate = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
+function bangkokToday() {
+  return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+// แพ็กเกจที่เลือก → บรรทัดรายการ (ข้อความ+ราคาจากการตั้งค่า)
+function packageLine(p, qty = 1) {
+  return {
+    desc: p.desc ? `${p.name}\n${p.desc}` : p.name,
+    qty,
+    unit: p.unit,
+    price: p.price,
+    disc: 0,
+    inc: 1,
+    lock: 1,
+    pkgId: p.id,
+  };
+}
+
+// รายการอุปกรณ์เสริมใช้ได้กับแพ็กเกจนี้ไหม (kw = 0 ใช้ได้ทุกขนาด)
+const catalogFits = (c, pkg) => !c.kw || (pkg && Number(pkg.kw) === Number(c.kw));
+
+// รายการที่แอดมินพิมพ์เอง/แก้ราคาเอง
+function freeLine(l) {
+  return {
+    desc: str(l?.desc, 4000),
+    qty: num(l?.qty, 0, 100000),
+    unit: str(l?.unit, 20) || "ชุด",
+    price: num(l?.price, -100000000, 100000000),
+    disc: num(l?.disc, 0, 100000000),
+    inc: Number(l?.inc) === 0 ? 0 : 1,
+    lock: l?.lock ? 1 : 0,
+    ...(l?.pkgId ? { pkgId: str(l.pkgId, 20) } : {}),
+    ...(l?.catId ? { catId: str(l.catId, 20) } : {}),
+  };
+}
+
+/**
+ * input = ข้อมูลจากหน้าเว็บ, settings = การตั้งค่าปัจจุบัน
+ * opts.full = แก้ราคา/ส่วนลด/รายการเองได้ (เจ้าของ แอดมิน ผู้ช่วย)
+ * opts.branchCode = สาขาที่บังคับ (เซล = สาขาตัวเอง)
+ * opts.keep = ใบเดิม (ตอนแก้ไข) — เก็บสำเนาบริษัท/ธนาคาร/ลายเซ็นเดิมไว้
+ */
+function buildQuote(input, settings, opts = {}) {
+  if (!settings) throw new QuoteError("ยังไม่ได้ตั้งค่าใบเสนอราคา — ติดต่อเจ้าของ");
+  const q = input && typeof input === "object" ? input : {};
+  const full = Boolean(opts.full);
+  const keep = opts.keep || null;
+
+  const branchCode = opts.branchCode || str(q.branch?.code ?? q.branch, 5);
+  const branch = settings.branches.find((b) => b.code === branchCode);
+  if (!branch) throw new QuoteError(opts.branchCode ? "สาขาของคุณไม่มีในการตั้งค่า — ติดต่อเจ้าของ" : "กรุณาเลือกสาขา");
+
+  const customer = cleanCustomer(q.customer);
+  const pkgById = new Map(settings.packages.map((p) => [p.id, p]));
+  const catById = new Map(settings.catalog.map((c) => [c.id, c]));
+
+  let main;
+  let optLines;
+  let billDisc = 0;
+  let vat = settings.defaults.vat;
+  let priceMode = "ex";
+  let notes = settings.notes;
+  let issueDate = keep?.issueDate || bangkokToday();
+  let validDays = settings.defaults.validDays;
+
+  const inMain = Array.isArray(q.main) ? q.main.slice(0, MAX_LINES) : [];
+  const inOpts = Array.isArray(q.opts) ? q.opts.slice(0, MAX_LINES) : [];
+
+  if (full) {
+    main = inMain.map(freeLine).filter((l) => l.desc);
+    optLines = inOpts.map(freeLine).filter((l) => l.desc);
+    billDisc = num(q.billDisc, 0, 100000000);
+    vat = num(q.vat ?? settings.defaults.vat, 0, 30);
+    priceMode = q.priceMode === "inc" ? "inc" : "ex";
+    notes = (Array.isArray(q.notes) ? q.notes : settings.notes)
+      .slice(0, 60)
+      .map((n) => (typeof n === "string" ? n.replace(/\s+$/, "").slice(0, 1000) : ""))
+      .filter((n) => n.trim());
+    if (isDate(q.issueDate)) issueDate = q.issueDate;
+    validDays = Math.round(num(q.validDays ?? settings.defaults.validDays, 0, 365));
+  } else {
+    // เซล: เอาเฉพาะรหัสแพ็กเกจ/อุปกรณ์ แล้วดึงข้อความและราคาจากการตั้งค่าเอง
+    main = [];
+    for (const l of inMain) {
+      const p = pkgById.get(l?.pkgId);
+      if (!p || !(p.price > 0)) throw new QuoteError("แพ็กเกจที่เลือกไม่มีในการตั้งค่าแล้ว — เลือกใหม่");
+      main.push(packageLine(p, 1));
+    }
+    const pkg = main[0] ? pkgById.get(main[0].pkgId) : null;
+    optLines = [];
+    for (const l of inOpts) {
+      const c = catById.get(l?.catId);
+      if (!c || !catalogFits(c, pkg)) throw new QuoteError("อุปกรณ์เสริมที่เลือกใช้กับแพ็กเกจนี้ไม่ได้");
+      const qty = c.perPanel ? pkg?.panels || 0 : Math.round(num(l?.qty, 1, 1000));
+      optLines.push({ desc: c.name, qty, unit: c.unit, price: c.price, disc: 0, inc: Number(l?.inc) === 0 ? 0 : 1, lock: 1, catId: c.id });
+    }
+  }
+  if (!main.length) throw new QuoteError("กรุณาเลือกแพ็กเกจอย่างน้อย 1 รายการ");
+
+  const payMode = q.payMode === "loan" ? "loan" : "cash";
+  const doc = {
+    issueDate,
+    acceptDate: isDate(q.acceptDate) ? q.acceptDate : "",
+    validDays,
+    ref: str(q.ref, 100),
+    workType: str(q.workType, 60) || "On-Grid",
+    branch: { code: branch.code, name: branch.name },
+    customer,
+    main,
+    opts: optLines,
+    priceMode,
+    payMode,
+    loanText: payMode === "loan" ? str(q.loanText, 300) : "",
+    billDisc,
+    vat,
+    notes,
+    // สำเนา ณ วันสร้าง — แก้การตั้งค่าทีหลังไม่กระทบใบเก่า
+    company: keep?.company || settings.company,
+    bank: keep?.bank || settings.bank,
+    ...(keep?.sig ? { sig: keep.sig } : {}),
+  };
+  doc.totals = computeTotals(doc);
+  doc.validUntil = addDays(doc.issueDate, doc.validDays);
+  return doc;
+}
+
+function addDays(isoDate, days) {
+  const d = new Date(`${isoDate}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + Number(days || 0));
+  return d.toISOString().slice(0, 10);
+}
+
+module.exports = { buildQuote, QuoteError, formatThaiPhone, formatTaxId, bangkokToday, catalogFits, addDays };

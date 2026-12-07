@@ -28,6 +28,7 @@ import {
   type DocumentReceived,
 } from "../../lib/survey";
 import SolarResultCard from "../../components/SolarResultCard";
+import CustomerQuotesCard from "../quotes/CustomerQuotesCard";
 import FormSection from "../../components/FormSection";
 import RadioGroup from "../../components/RadioGroup";
 import CheckboxGroup from "../../components/CheckboxGroup";
@@ -258,6 +259,8 @@ export default function SurveyDetailPage() {
           </button>
         )}
       </div>
+
+      <CustomerQuotesCard surveyId={survey.id as number} />
 
       {/* ตำแหน่งหน้างาน: ล็อกไว้ — นำทางได้ทุกคน, อัปเดตได้เฉพาะแอดมินหรือช่างที่ได้รับมอบหมาย */}
       <div className="rounded-lg border bg-white p-3">

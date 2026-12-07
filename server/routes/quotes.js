@@ -1,10 +1,11 @@
-// ใบเสนอราคา — รอบที่ 1: การตั้งค่า (ราคา แพ็กเกจ เงื่อนไข) + สาขาของพนักงาน
-// รอบถัดไปจะเพิ่ม สร้าง/แก้ใบ, PDF, ลายเซ็น, รายการ
+// ใบเสนอราคา — การตั้งค่า, สาขาของพนักงาน, สร้าง/แก้/ดู/เปลี่ยนสถานะใบ
+// (PDF + ลายเซ็น = รอบ 3, หน้ารายการรวม + ย้ายข้อมูลจากเว็บเดิม = รอบ 4)
 const express = require("express");
 const { query } = require("../db/pool");
 const { requireAuth } = require("../middleware/auth");
 const { can, requireOwner } = require("../lib/permissions");
 const quoteSettings = require("../lib/quoteSettings");
+const { buildQuote, QuoteError } = require("../lib/quoteDoc");
 
 const router = express.Router();
 
@@ -46,6 +47,207 @@ router.put("/staff-branches/:id", requireAuth, requireOwner, async (req, res) =>
   const r = await query("UPDATE staff SET quote_branch = $2 WHERE id = $1 RETURNING id, quote_branch", [req.params.id, code]);
   if (!r.rows[0]) return res.status(404).json({ ok: false, error: "ไม่พบพนักงาน" });
   res.json({ ok: true, staff: r.rows[0] });
+});
+
+// ---------- ใบเสนอราคา ----------
+const STATUSES = ["draft", "sent", "deposit", "won", "lost"];
+const NO_RIGHT = { ok: false, error: "คุณไม่มีสิทธิ์ทำรายการนี้" };
+const myIds = (staff) => [staff.id, ...(staff.coveringIds || [])];
+
+// ใครเห็นใบไหน: ดูได้ทั้งหมด / เซลเห็นใบที่ตัวเองออก / ผู้สำรวจเห็นใบของลูกค้าที่ตัวเองได้รับมอบหมายไปสำรวจ
+function scopeSql(staff, params) {
+  if (can(staff, "quotes.viewAll")) return "TRUE";
+  params.push(myIds(staff));
+  const i = params.length;
+  if (can(staff, "quotes.create")) return `q.created_by = ANY($${i})`;
+  return `q.survey_id IN (SELECT survey_id FROM appointments WHERE type = 'site_survey' AND assigned_staff_id = ANY($${i}) AND survey_id IS NOT NULL)`;
+}
+
+// แก้ใบได้ไหม: คนแก้ราคาได้แก้ทุกใบ, เซลแก้ใบตัวเอง
+const canEditQuote = (staff, row) =>
+  can(staff, "quotes.editPrice") || (can(staff, "quotes.create") && myIds(staff).includes(row.created_by));
+
+// เลขที่ใบ QT-{สาขา}-{YYYYMMDD}-{NNN} — ลำดับรวมทุกสาขาต่อวัน รันแบบ atomic
+// ก่อนวันย้ายระบบจริง (ยังไม่มี app_settings 'quote_live') ใช้ TEST- นำหน้า กันเลขชนกับเว็บเดิม
+async function nextDocNo(branchCode, issueDate) {
+  const live = (await query("SELECT 1 FROM app_settings WHERE key = 'quote_live'")).rows.length > 0;
+  const ymd = issueDate.replace(/-/g, "");
+  const key = live ? ymd : `TEST-${ymd}`;
+  const r = await query(
+    `INSERT INTO quote_counters (counter_key, n) VALUES ($1, 1)
+     ON CONFLICT (counter_key) DO UPDATE SET n = quote_counters.n + 1 RETURNING n`,
+    [key]
+  );
+  return `${live ? "" : "TEST-"}QT-${branchCode}-${ymd}-${String(r.rows[0].n).padStart(3, "0")}`;
+}
+
+// ลูกค้ามีใบเสนอราคาแล้ว → สถานะลูกค้าเลื่อนเป็น "เสนอราคาแล้ว" (ไม่ถอยหลัง ไม่แตะลูกค้าที่ปิดไม่สำเร็จ)
+async function markCustomerQuoted(surveyId, staffId) {
+  if (!surveyId) return;
+  const r = await query(
+    "UPDATE surveys SET status = 'quoted', updated_at = now() WHERE id = $1 AND deleted_at IS NULL AND status IN ('new','survey_booked') RETURNING id",
+    [surveyId]
+  );
+  if (r.rows[0]) {
+    await query("INSERT INTO survey_history (survey_id, staff_id, action, changes) VALUES ($1, $2, 'update', $3)", [
+      surveyId,
+      staffId,
+      JSON.stringify({ status: { from: "before_quote", to: "quoted" } }),
+    ]);
+  }
+}
+
+function toJson(row, staff) {
+  return {
+    id: row.id,
+    docNo: row.doc_no,
+    status: row.status,
+    surveyId: row.survey_id,
+    branchCode: row.branch_code,
+    issueDate: row.issue_date,
+    customerName: row.customer_name,
+    total: Number(row.total),
+    payable: Number(row.payable),
+    depositAmount: row.deposit_amount == null ? null : Number(row.deposit_amount),
+    depositDate: row.deposit_date,
+    createdBy: row.created_by,
+    createdByName: row.created_by_name,
+    updatedByName: row.updated_by_name,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    ...(row.data ? { data: row.data } : {}),
+    canEdit: staff ? canEditQuote(staff, row) : false,
+  };
+}
+
+const SELECT = `SELECT q.*, q.issue_date::text AS issue_date, q.deposit_date::text AS deposit_date, cb.name AS created_by_name, ub.name AS updated_by_name
+  FROM quotes q LEFT JOIN staff cb ON cb.id = q.created_by LEFT JOIN staff ub ON ub.id = q.updated_by`;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+// สาขาที่ใช้ออกใบ: เซลบังคับสาขาตัวเอง, คนแก้ราคาได้เลือกเอง (ค่าเริ่มต้น = สาขาตัวเอง)
+async function branchRule(staff) {
+  if (can(staff, "quotes.editPrice")) return null;
+  const r = await query("SELECT quote_branch FROM staff WHERE id = $1", [staff.id]);
+  const code = r.rows[0]?.quote_branch;
+  if (!code) throw new QuoteError("คุณยังไม่มีสาขาสำหรับออกใบเสนอราคา — ให้เจ้าของตั้งสาขาก่อน");
+  return code;
+}
+
+// รายการใบ (?survey_id= = เฉพาะลูกค้าคนนี้) — ไม่ส่งข้อมูลเต็มของใบ
+router.get("/", requireAuth, async (req, res) => {
+  if (!can(req.staff, "quotes.view")) return res.status(403).json(NO_RIGHT);
+  const params = [];
+  const where = [scopeSql(req.staff, params)];
+  if (req.query.survey_id) {
+    params.push(Number(req.query.survey_id) || 0);
+    where.push(`q.survey_id = $${params.length}`);
+  }
+  const r = await query(
+    `SELECT q.id, q.doc_no, q.status, q.survey_id, q.branch_code, q.issue_date::text AS issue_date, q.customer_name, q.total, q.payable,
+            q.deposit_amount, q.deposit_date::text AS deposit_date, q.created_by, q.created_at, q.updated_at, cb.name AS created_by_name, NULL AS updated_by_name
+     FROM quotes q LEFT JOIN staff cb ON cb.id = q.created_by
+     WHERE ${where.join(" AND ")} ORDER BY q.issue_date DESC, q.id DESC LIMIT 500`,
+    params
+  );
+  res.json({ ok: true, quotes: r.rows.map((row) => toJson(row, req.staff)) });
+});
+
+// สาขาของฉัน (หน้าสร้างใบใช้เลือกค่าเริ่มต้น)
+router.get("/me", requireAuth, async (req, res) => {
+  if (!can(req.staff, "quotes.view")) return res.status(403).json(NO_RIGHT);
+  const r = await query("SELECT quote_branch FROM staff WHERE id = $1", [req.staff.id]);
+  res.json({ ok: true, branch: r.rows[0]?.quote_branch || null, full: can(req.staff, "quotes.editPrice"), canCreate: can(req.staff, "quotes.create") });
+});
+
+router.get("/:id", requireAuth, async (req, res) => {
+  if (!can(req.staff, "quotes.view")) return res.status(403).json(NO_RIGHT);
+  const params = [Number(req.params.id) || 0];
+  const r = await query(`${SELECT} WHERE q.id = $1 AND ${scopeSql(req.staff, params)}`, params);
+  if (!r.rows[0]) return res.status(404).json({ ok: false, error: "ไม่พบใบเสนอราคา" });
+  res.json({ ok: true, quote: toJson(r.rows[0], req.staff) });
+});
+
+router.post("/", requireAuth, async (req, res) => {
+  if (!can(req.staff, "quotes.create")) return res.status(403).json(NO_RIGHT);
+  try {
+    let surveyId = null;
+    if (req.body?.surveyId) {
+      const sv = await query("SELECT id FROM surveys WHERE id = $1 AND deleted_at IS NULL", [Number(req.body.surveyId) || 0]);
+      if (!sv.rows[0]) throw new QuoteError("ไม่พบลูกค้าคนนี้");
+      surveyId = sv.rows[0].id;
+    }
+    const { settings } = await quoteSettings.load();
+    const branchCode = await branchRule(req.staff);
+    const doc = buildQuote(req.body?.quote, settings, { full: can(req.staff, "quotes.editPrice"), branchCode });
+    const docNo = await nextDocNo(doc.branch.code, doc.issueDate);
+    const r = await query(
+      `INSERT INTO quotes (doc_no, branch_code, issue_date, survey_id, customer_name, total, payable, data, created_by, updated_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) RETURNING id`,
+      [docNo, doc.branch.code, doc.issueDate, surveyId, doc.customer.name, doc.totals.total, doc.totals.payable, JSON.stringify(doc), req.staff.id]
+    );
+    await markCustomerQuoted(surveyId, req.staff.id);
+    const row = (await query(`${SELECT} WHERE q.id = $1`, [r.rows[0].id])).rows[0];
+    res.status(201).json({ ok: true, quote: toJson(row, req.staff) });
+  } catch (err) {
+    if (err instanceof QuoteError) return res.status(400).json({ ok: false, error: err.message });
+    throw err;
+  }
+});
+
+// แก้ใบ — เลขที่ใบไม่เปลี่ยน
+router.put("/:id", requireAuth, async (req, res) => {
+  const old = (await query("SELECT *, deposit_date::text AS deposit_date FROM quotes WHERE id = $1", [Number(req.params.id) || 0])).rows[0];
+  if (!old) return res.status(404).json({ ok: false, error: "ไม่พบใบเสนอราคา" });
+  if (!canEditQuote(req.staff, old)) return res.status(403).json(NO_RIGHT);
+  try {
+    const { settings } = await quoteSettings.load();
+    const branchCode = await branchRule(req.staff);
+    const doc = buildQuote(req.body?.quote, settings, { full: can(req.staff, "quotes.editPrice"), branchCode, keep: old.data });
+    await query(
+      `UPDATE quotes SET branch_code = $2, issue_date = $3, customer_name = $4, total = $5, payable = $6, data = $7,
+              updated_by = $8, updated_at = now() WHERE id = $1`,
+      [old.id, doc.branch.code, doc.issueDate, doc.customer.name, doc.totals.total, doc.totals.payable, JSON.stringify(doc), req.staff.id]
+    );
+    const row = (await query(`${SELECT} WHERE q.id = $1`, [old.id])).rows[0];
+    res.json({ ok: true, quote: toJson(row, req.staff) });
+  } catch (err) {
+    if (err instanceof QuoteError) return res.status(400).json({ ok: false, error: err.message });
+    throw err;
+  }
+});
+
+// เปลี่ยนสถานะ (+ บันทึกเงินมัดจำ ยอด/วันที่)
+router.put("/:id/status", requireAuth, async (req, res) => {
+  const old = (await query("SELECT *, deposit_date::text AS deposit_date FROM quotes WHERE id = $1", [Number(req.params.id) || 0])).rows[0];
+  if (!old) return res.status(404).json({ ok: false, error: "ไม่พบใบเสนอราคา" });
+  if (!canEditQuote(req.staff, old)) return res.status(403).json(NO_RIGHT);
+  const status = String(req.body?.status || "");
+  if (!STATUSES.includes(status)) return res.status(400).json({ ok: false, error: "สถานะไม่ถูกต้อง" });
+  let amount = old.deposit_amount;
+  let date = old.deposit_date;
+  if ("depositAmount" in (req.body || {})) {
+    const n = req.body.depositAmount === null || req.body.depositAmount === "" ? null : Number(req.body.depositAmount);
+    if (n !== null && (!Number.isFinite(n) || n < 0 || n > 100000000)) return res.status(400).json({ ok: false, error: "ยอดมัดจำไม่ถูกต้อง" });
+    amount = n;
+  }
+  if ("depositDate" in (req.body || {})) {
+    const d = req.body.depositDate || null;
+    if (d !== null && !ISO_DATE.test(d)) return res.status(400).json({ ok: false, error: "วันที่มัดจำไม่ถูกต้อง" });
+    date = d;
+  }
+  await query(
+    "UPDATE quotes SET status = $2, deposit_amount = $3, deposit_date = $4, updated_by = $5, updated_at = now() WHERE id = $1",
+    [old.id, status, amount, date, req.staff.id]
+  );
+  const row = (await query(`${SELECT} WHERE q.id = $1`, [old.id])).rows[0];
+  res.json({ ok: true, quote: toJson(row, req.staff) });
+});
+
+// ลบใบ — เจ้าของเท่านั้น
+router.delete("/:id", requireAuth, requireOwner, async (req, res) => {
+  const r = await query("DELETE FROM quotes WHERE id = $1 RETURNING id", [Number(req.params.id) || 0]);
+  if (!r.rows[0]) return res.status(404).json({ ok: false, error: "ไม่พบใบเสนอราคา" });
+  res.json({ ok: true });
 });
 
 module.exports = router;

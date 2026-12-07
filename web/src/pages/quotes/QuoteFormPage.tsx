@@ -1,0 +1,610 @@
+import { useEffect, useMemo, useState } from "react";
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useAuth } from "../../context/AuthContext";
+import { can } from "../../lib/permissions";
+import { api, ApiError } from "../../lib/api";
+import { parsePhones } from "../../lib/phones";
+import {
+  addDays,
+  baht,
+  bahtShort,
+  bangkokToday,
+  catalogFits,
+  computeTotals,
+  formatTaxId,
+  formatThaiPhone,
+  lineAmount,
+  packageLine,
+  type Line,
+  type Pkg,
+  type QuoteData,
+  type QuoteRow,
+  type QuoteSettings,
+} from "../../lib/quotes";
+
+// สร้าง/แก้ใบเสนอราคา
+// /quotes/new?survey=ID (จากหน้าลูกค้า), /quotes/new?copy=ID (คัดลอกใบเดิม), /quotes/:id/edit
+// เซล: เลือกแพ็กเกจ + อุปกรณ์เสริม ราคามาจากการตั้งค่า ใส่ส่วนลดไม่ได้
+// เจ้าของ/แอดมิน/ผู้ช่วย: แก้ราคา ส่วนลด VAT วันที่ สาขา หมายเหตุ และเพิ่มรายการเองได้
+
+const input =
+  "w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm focus:border-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy/20 disabled:bg-gray-50 disabled:text-gray-500";
+const chip = (on: boolean) =>
+  `rounded-full border px-3 py-1.5 text-sm font-medium transition ${
+    on ? "border-brand-navy bg-brand-navy text-white" : "border-gray-200 bg-white text-gray-700 hover:border-brand-navy/40"
+  }`;
+const card = "rounded-2xl border border-gray-100 bg-white p-4 shadow-sm";
+
+type Survey = { id: number; customer_name: string | null; customer_phone: string | null; customer_address: string | null; sales_name: string | null };
+
+function emptyQuote(s: QuoteSettings, branchCode: string | null): QuoteData {
+  const br = s.branches.find((b) => b.code === branchCode) || s.branches[0];
+  return {
+    issueDate: bangkokToday(),
+    validDays: s.defaults.validDays,
+    ref: "",
+    workType: "On-Grid",
+    branch: { code: br.code, name: br.name },
+    customer: { name: "", phone: "", address: "", email: "", taxId: "", regNo: "", project: "", sales: "" },
+    main: [],
+    opts: [],
+    priceMode: "ex",
+    payMode: "cash",
+    loanText: "ชำระผ่านสินเชื่อธนาคาร",
+    billDisc: 0,
+    vat: s.defaults.vat,
+    notes: s.notes,
+  };
+}
+
+export default function QuoteFormPage() {
+  const { staff } = useAuth();
+  const { id } = useParams();
+  const [sp] = useSearchParams();
+  const navigate = useNavigate();
+  const surveyParam = sp.get("survey");
+  const copyParam = sp.get("copy");
+
+  const [settings, setSettings] = useState<QuoteSettings | null>(null);
+  const [full, setFull] = useState(false);
+  const [q, setQ] = useState<QuoteData | null>(null);
+  const [surveyId, setSurveyId] = useState<number | null>(surveyParam ? Number(surveyParam) : null);
+  const [docNo, setDocNo] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  // ตัวเลือกแพ็กเกจ 3 ขั้น
+  const [phase, setPhase] = useState<1 | 3 | null>(null);
+  const [brand, setBrand] = useState<string | null>(null);
+  const [notesText, setNotesText] = useState("");
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const [st, me] = await Promise.all([
+          api.get<{ settings: QuoteSettings | null }>("/quotes/settings"),
+          api.get<{ branch: string | null; full: boolean; canCreate: boolean }>("/quotes/me"),
+        ]);
+        if (!st.settings) throw new ApiError(400, "ยังไม่ได้ตั้งค่าใบเสนอราคา — ให้เจ้าของตั้งค่าก่อน");
+        if (!me.full && !me.branch) throw new ApiError(400, "คุณยังไม่มีสาขาสำหรับออกใบเสนอราคา — ให้เจ้าของตั้งสาขาให้ก่อน");
+        setSettings(st.settings);
+        setFull(me.full);
+        let data = emptyQuote(st.settings, me.branch);
+        const sourceId = id || copyParam;
+        if (sourceId) {
+          const r = await api.get<{ quote: QuoteRow }>(`/quotes/${sourceId}`);
+          const d = r.quote.data!;
+          if (id && !r.quote.canEdit) throw new ApiError(403, "คุณแก้ใบนี้ไม่ได้");
+          data = { ...data, ...d, customer: { ...data.customer, ...d.customer } };
+          if (id) {
+            setDocNo(r.quote.docNo);
+          } else {
+            // คัดลอก: วันที่ใหม่ เงื่อนไขปัจจุบัน
+            data.issueDate = bangkokToday();
+            data.notes = st.settings.notes;
+            delete data.company;
+            delete data.bank;
+          }
+          setSurveyId(r.quote.surveyId);
+        } else if (surveyParam) {
+          const r = await api.get<{ survey: Survey }>(`/surveys/${surveyParam}`);
+          const sv = r.survey;
+          const phone = parsePhones(sv.customer_phone).find((p) => p.valid);
+          data.customer = {
+            ...data.customer,
+            name: sv.customer_name || "",
+            phone: phone ? phone.display : sv.customer_phone || "",
+            address: sv.customer_address || "",
+            sales: sv.sales_name || "",
+          };
+        }
+        if (!me.full && !data.customer.sales && staff?.role === "sales") data.customer.sales = staff.name;
+        // ตั้งตัวเลือก phase/ยี่ห้อ ตามแพ็กเกจที่เลือกไว้
+        const pkg = st.settings.packages.find((p) => p.id === data.main[0]?.pkgId);
+        if (pkg) {
+          setPhase(pkg.phase);
+          setBrand(pkg.brand);
+        }
+        setNotesText(data.notes.join("\n"));
+        setQ(data);
+      } catch (err) {
+        setLoadError(err instanceof ApiError ? err.message : "โหลดข้อมูลไม่สำเร็จ");
+      }
+    })();
+  }, [id, copyParam, surveyParam]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!dirty) return;
+    const h = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", h);
+    return () => window.removeEventListener("beforeunload", h);
+  }, [dirty]);
+
+  const pkgs = useMemo(() => settings?.packages ?? [], [settings]);
+  const selectedPkg: Pkg | null = useMemo(() => pkgs.find((p) => p.id === q?.main[0]?.pkgId) ?? null, [pkgs, q]);
+  const totals = useMemo(() => (q ? computeTotals(q) : null), [q]);
+
+  if (!can(staff, "quotes.create")) return <Navigate to="/" replace />;
+  if (loadError)
+    return (
+      <div className="space-y-3">
+        <p className="rounded-xl bg-red-50 p-4 text-sm text-red-700">{loadError}</p>
+        <button onClick={() => navigate(-1)} className="text-sm text-brand-navy hover:underline">
+          ← กลับ
+        </button>
+      </div>
+    );
+  if (!settings || !q || !totals) return <p className="text-sm text-gray-400">กำลังโหลด...</p>;
+
+  function update(fn: (d: QuoteData) => void) {
+    setQ((prev) => {
+      if (!prev) return prev;
+      const next = structuredClone(prev);
+      fn(next);
+      return next;
+    });
+    setDirty(true);
+    setError("");
+  }
+
+  // ---- เลือกแพ็กเกจ ----
+  const phases = [...new Set(pkgs.map((p) => p.phase))].sort();
+  const brands = [...new Set(pkgs.filter((p) => p.phase === phase).map((p) => p.brand))];
+  const sizes = pkgs.filter((p) => p.phase === phase && p.brand === brand).sort((a, b) => a.kw - b.kw);
+
+  function applyPackage(p: Pkg | null) {
+    update((d) => {
+      const custom = d.main.filter((l) => !l.pkgId);
+      d.main = p ? [packageLine(p), ...custom] : custom;
+      // อุปกรณ์เสริม: ตัดที่ไม่เข้ากับขนาดใหม่ออก, ปรับจำนวนแผง
+      d.opts = d.opts
+        .filter((l) => {
+          if (!l.catId) return true;
+          const c = settings!.catalog.find((x) => x.id === l.catId);
+          return c ? catalogFits(c, p) : false;
+        })
+        .map((l) => {
+          const c = l.catId ? settings!.catalog.find((x) => x.id === l.catId) : null;
+          return c?.perPanel ? { ...l, qty: p?.panels || 0 } : l;
+        });
+    });
+  }
+  // เปลี่ยน phase/ยี่ห้อ: ถ้ามีขนาดเดิมให้สลับตาม ถ้าไม่มีให้ล้าง
+  function switchTo(nextPhase: 1 | 3 | null, nextBrand: string | null) {
+    setPhase(nextPhase);
+    setBrand(nextBrand);
+    if (!selectedPkg) return;
+    const same = pkgs.find((p) => p.phase === nextPhase && p.brand === nextBrand && Number(p.kw) === Number(selectedPkg.kw));
+    if (same) applyPackage(same);
+    else applyPackage(null);
+  }
+
+  // ---- อุปกรณ์เสริม ----
+  const fitCatalog = settings.catalog.filter((c) => catalogFits(c, selectedPkg));
+  function toggleCat(catId: string, on: boolean) {
+    const c = settings!.catalog.find((x) => x.id === catId)!;
+    update((d) => {
+      if (on) d.opts.push({ desc: c.name, qty: c.perPanel ? selectedPkg?.panels || 0 : 1, unit: c.unit, price: c.price, disc: 0, inc: 1, lock: 1, catId: c.id });
+      else d.opts = d.opts.filter((l) => l.catId !== catId);
+    });
+  }
+
+  async function save() {
+    if (!q) return;
+    if (!q.customer.name.trim()) return setError("กรุณาใส่ชื่อลูกค้า");
+    if (!formatThaiPhone(q.customer.phone)) return setError("เบอร์โทรไม่ถูกต้อง (เบอร์ไทย 9-10 หลัก ขึ้นต้นด้วย 0)");
+    if (q.customer.taxId && !formatTaxId(q.customer.taxId)) return setError("เลขผู้เสียภาษีต้องมี 13 หลัก");
+    if (!q.main.length) return setError("กรุณาเลือกแพ็กเกจ");
+    setSaving(true);
+    setError("");
+    try {
+      const body = { surveyId, quote: { ...q, notes: notesText.split("\n") } };
+      const r = id ? await api.put<{ quote: QuoteRow }>(`/quotes/${id}`, body) : await api.post<{ quote: QuoteRow }>("/quotes", body);
+      setDirty(false);
+      navigate(`/quotes/${r.quote.id}`, { replace: true });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "บันทึกไม่สำเร็จ");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const c = q.customer;
+  const phoneBad = c.phone.trim() !== "" && !formatThaiPhone(c.phone);
+  const taxBad = c.taxId.trim() !== "" && !formatTaxId(c.taxId);
+
+  return (
+    <div className="space-y-4 pb-40">
+      <div className="flex items-center justify-between">
+        <button onClick={() => navigate(-1)} className="text-sm text-brand-navy hover:underline">
+          ← กลับ
+        </button>
+        {surveyId && (
+          <Link to={`/surveys/${surveyId}`} className="text-xs text-gray-500 hover:underline">
+            ดูข้อมูลลูกค้า
+          </Link>
+        )}
+      </div>
+      <div>
+        <h1 className="text-xl font-bold text-brand-navy">{id ? "แก้ใบเสนอราคา" : "สร้างใบเสนอราคา"}</h1>
+        <p className="text-xs text-gray-500">{docNo ? `เลขที่ ${docNo}` : "เลขที่ใบจะออกให้อัตโนมัติเมื่อบันทึก"}</p>
+      </div>
+
+      {/* ลูกค้า */}
+      <section className={card}>
+        <h2 className="mb-3 font-semibold text-gray-800">ลูกค้า</h2>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block text-sm">
+            <span className="mb-1 block text-gray-600">ชื่อลูกค้า *</span>
+            <input className={input} value={c.name} maxLength={200} onChange={(e) => update((d) => void (d.customer.name = e.target.value))} />
+          </label>
+          <label className="block text-sm">
+            <span className="mb-1 block text-gray-600">เบอร์โทร *</span>
+            <input
+              className={input}
+              value={c.phone}
+              inputMode="tel"
+              maxLength={20}
+              onChange={(e) => update((d) => void (d.customer.phone = e.target.value))}
+              onBlur={() => {
+                const f = formatThaiPhone(c.phone);
+                if (f && f !== c.phone) update((d) => void (d.customer.phone = f));
+              }}
+            />
+            {phoneBad && <span className="mt-1 block text-xs text-amber-600">เบอร์ไทย 9-10 หลัก ขึ้นต้นด้วย 0</span>}
+          </label>
+          <label className="block text-sm sm:col-span-2">
+            <span className="mb-1 block text-gray-600">ที่อยู่</span>
+            <textarea className={input} rows={2} value={c.address} maxLength={500} onChange={(e) => update((d) => void (d.customer.address = e.target.value))} />
+          </label>
+          <label className="block text-sm">
+            <span className="mb-1 block text-gray-600">อีเมล</span>
+            <input className={input} type="email" value={c.email} maxLength={120} onChange={(e) => update((d) => void (d.customer.email = e.target.value))} />
+          </label>
+          <label className="block text-sm">
+            <span className="mb-1 block text-gray-600">เลขผู้เสียภาษี (ถ้ามี)</span>
+            <input
+              className={input}
+              value={c.taxId}
+              inputMode="numeric"
+              maxLength={20}
+              onChange={(e) => update((d) => void (d.customer.taxId = e.target.value))}
+              onBlur={() => {
+                const f = formatTaxId(c.taxId);
+                if (f && f !== c.taxId) update((d) => void (d.customer.taxId = f));
+              }}
+            />
+            {taxBad && <span className="mt-1 block text-xs text-amber-600">ต้องมี 13 หลัก</span>}
+          </label>
+          <label className="block text-sm">
+            <span className="mb-1 block text-gray-600">โครงการ / สถานที่ติดตั้ง</span>
+            <input className={input} value={c.project} maxLength={200} onChange={(e) => update((d) => void (d.customer.project = e.target.value))} />
+          </label>
+          <label className="block text-sm">
+            <span className="mb-1 block text-gray-600">ผู้เสนอราคา (เซล)</span>
+            <input className={input} value={c.sales} maxLength={100} onChange={(e) => update((d) => void (d.customer.sales = e.target.value))} />
+          </label>
+        </div>
+      </section>
+
+      {/* แพ็กเกจ */}
+      <section className={card}>
+        <h2 className="mb-3 font-semibold text-gray-800">แพ็กเกจ</h2>
+        <div className="space-y-3">
+          <div>
+            <div className="mb-1.5 text-xs text-gray-500">1. ระบบไฟ</div>
+            <div className="flex flex-wrap gap-2">
+              {phases.map((ph) => (
+                <button key={ph} type="button" className={chip(phase === ph)} onClick={() => switchTo(ph, brand && pkgs.some((p) => p.phase === ph && p.brand === brand) ? brand : null)}>
+                  {ph === 1 ? "1 Phase" : "3 Phase"}
+                </button>
+              ))}
+            </div>
+          </div>
+          {phase && (
+            <div>
+              <div className="mb-1.5 text-xs text-gray-500">2. ยี่ห้อ</div>
+              <div className="flex flex-wrap gap-2">
+                {brands.map((b) => (
+                  <button key={b} type="button" className={chip(brand === b)} onClick={() => switchTo(phase, b)}>
+                    {b || "ไม่ระบุ"}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {phase && brand !== null && (
+            <div>
+              <div className="mb-1.5 text-xs text-gray-500">3. ขนาด</div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {sizes.map((p) => {
+                  const on = selectedPkg?.id === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => applyPackage(on ? null : p)}
+                      className={`rounded-xl border p-3 text-left transition ${on ? "border-brand-navy bg-brand-navy text-white" : "border-gray-200 bg-white hover:border-brand-navy/40"}`}
+                    >
+                      <div className="font-semibold">{bahtShort(p.kw)} kW</div>
+                      <div className={`text-xs ${on ? "text-white/80" : "text-gray-500"}`}>{p.panels} แผง</div>
+                      <div className={`mt-1 text-sm font-medium ${on ? "text-white" : "text-brand-navy"}`}>
+                        {p.price > 0 ? `฿${bahtShort(p.price)}` : "ยังไม่ตั้งราคา"}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* รายการหลัก */}
+        {q.main.length > 0 && (
+          <div className="mt-4 space-y-2">
+            {q.main.map((l, i) => (
+              <LineEditor
+                key={i}
+                line={l}
+                full={full}
+                onChange={(nl) => update((d) => void (d.main[i] = nl))}
+                onRemove={full && (i > 0 || !l.pkgId) ? () => update((d) => void d.main.splice(i, 1)) : undefined}
+              />
+            ))}
+          </div>
+        )}
+        {full && (
+          <button
+            type="button"
+            onClick={() => update((d) => void d.main.push({ desc: "", qty: 1, unit: "ชุด", price: 0, disc: 0, inc: 1 }))}
+            className="mt-3 text-sm font-medium text-brand-navy hover:underline"
+          >
+            + เพิ่มรายการเอง
+          </button>
+        )}
+      </section>
+
+      {/* อุปกรณ์เสริม */}
+      {fitCatalog.length > 0 && (
+        <section className={card}>
+          <h2 className="mb-3 font-semibold text-gray-800">อุปกรณ์เสริม</h2>
+          <div className="space-y-2">
+            {fitCatalog.map((cat) => {
+              const idx = q.opts.findIndex((l) => l.catId === cat.id);
+              const l = idx >= 0 ? q.opts[idx] : null;
+              return (
+                <div key={cat.id} className={`rounded-xl border p-3 ${l ? "border-brand-navy/40 bg-brand-navy/[0.03]" : "border-gray-200"}`}>
+                  <label className="flex cursor-pointer items-start gap-3">
+                    <input type="checkbox" className="mt-1 h-4 w-4 accent-brand-navy" checked={!!l} onChange={(e) => toggleCat(cat.id, e.target.checked)} />
+                    <span className="flex-1">
+                      <span className="block text-sm font-medium text-gray-800">{cat.name}</span>
+                      <span className="text-xs text-gray-500">
+                        ฿{bahtShort(cat.price)} / {cat.unit}
+                        {cat.perPanel ? ` × จำนวนแผง${selectedPkg ? ` (${selectedPkg.panels})` : ""}` : ""}
+                      </span>
+                    </span>
+                    {l && <span className="text-sm font-semibold text-brand-navy">฿{bahtShort(lineAmount(l))}</span>}
+                  </label>
+                  {l && (
+                    <div className="mt-2 flex flex-wrap items-center gap-3 pl-7 text-sm">
+                      {!cat.perPanel && (
+                        <label className="flex items-center gap-1.5">
+                          จำนวน
+                          <input
+                            type="number"
+                            min={1}
+                            className="w-20 rounded-lg border border-gray-200 px-2 py-1"
+                            value={l.qty}
+                            onChange={(e) => update((d) => void (d.opts[idx].qty = Math.max(1, Math.round(Number(e.target.value) || 1))))}
+                          />
+                          {cat.unit}
+                        </label>
+                      )}
+                      <label className="flex items-center gap-1.5 text-gray-600">
+                        <input type="checkbox" className="accent-brand-navy" checked={l.inc === 1} onChange={(e) => update((d) => void (d.opts[idx].inc = e.target.checked ? 1 : 0))} />
+                        รวมในยอด
+                      </label>
+                      {full && (
+                        <label className="flex items-center gap-1.5">
+                          ราคา
+                          <input
+                            type="number"
+                            className="w-28 rounded-lg border border-gray-200 px-2 py-1"
+                            value={l.price}
+                            onChange={(e) => update((d) => void (d.opts[idx].price = Number(e.target.value) || 0))}
+                          />
+                        </label>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <p className="mt-2 text-xs text-gray-400">ไม่ติ๊ก "รวมในยอด" = แสดงเป็นตัวเลือกในใบ แต่ไม่นับรวมยอด</p>
+        </section>
+      )}
+
+      {/* การชำระเงิน */}
+      <section className={card}>
+        <h2 className="mb-3 font-semibold text-gray-800">การชำระเงิน</h2>
+        <div className="flex gap-2">
+          <button type="button" className={chip(q.payMode === "cash")} onClick={() => update((d) => void (d.payMode = "cash"))}>
+            เงินสด 3 งวด
+          </button>
+          <button type="button" className={chip(q.payMode === "loan")} onClick={() => update((d) => void (d.payMode = "loan"))}>
+            สินเชื่อธนาคาร
+          </button>
+        </div>
+        {q.payMode === "cash" ? (
+          <div className="mt-3 space-y-1 text-sm">
+            {totals.installments.map((it) => (
+              <div key={it.label} className="flex justify-between text-gray-600">
+                <span>{it.label}</span>
+                <span className="font-medium text-gray-800">{baht(it.amount)}</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <input className={`${input} mt-3`} value={q.loanText} maxLength={300} onChange={(e) => update((d) => void (d.loanText = e.target.value))} />
+        )}
+      </section>
+
+      {/* ตั้งค่าใบ (เฉพาะคนแก้ราคาได้) */}
+      {full && (
+        <section className={card}>
+          <h2 className="mb-3 font-semibold text-gray-800">รายละเอียดใบ</h2>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block text-sm">
+              <span className="mb-1 block text-gray-600">สาขา</span>
+              <select
+                className={input}
+                value={q.branch.code}
+                onChange={(e) => {
+                  const b = settings.branches.find((x) => x.code === e.target.value)!;
+                  update((d) => void (d.branch = { code: b.code, name: b.name }));
+                }}
+              >
+                {settings.branches.map((b) => (
+                  <option key={b.code} value={b.code}>
+                    {b.code} {b.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-gray-600">วันที่ออก</span>
+              <input type="date" className={input} value={q.issueDate} onChange={(e) => e.target.value && update((d) => void (d.issueDate = e.target.value))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-gray-600">ยืนราคา (วัน) — ถึง {addDays(q.issueDate, q.validDays)}</span>
+              <input type="number" min={0} max={365} className={input} value={q.validDays} onChange={(e) => update((d) => void (d.validDays = Math.max(0, Math.min(365, Math.round(Number(e.target.value) || 0)))))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-gray-600">ส่วนลดท้ายบิล (บาท)</span>
+              <input type="number" min={0} className={input} value={q.billDisc} onChange={(e) => update((d) => void (d.billDisc = Math.max(0, Number(e.target.value) || 0)))} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-gray-600">VAT (%)</span>
+              <input type="number" min={0} max={30} className={input} value={q.vat} onChange={(e) => update((d) => void (d.vat = Math.max(0, Math.min(30, Number(e.target.value) || 0))))} />
+            </label>
+            <div className="text-sm">
+              <span className="mb-1 block text-gray-600">ราคาที่ใส่</span>
+              <div className="flex gap-2">
+                <button type="button" className={chip(q.priceMode === "ex")} onClick={() => update((d) => void (d.priceMode = "ex"))}>
+                  ก่อน VAT
+                </button>
+                <button type="button" className={chip(q.priceMode === "inc")} onClick={() => update((d) => void (d.priceMode = "inc"))}>
+                  รวม VAT แล้ว
+                </button>
+              </div>
+            </div>
+            <label className="block text-sm sm:col-span-2">
+              <span className="mb-1 block text-gray-600">หมายเหตุ (บรรทัดละข้อ เว้นวรรคหน้า = ข้อย่อย)</span>
+              <textarea
+                className={`${input} font-mono text-xs`}
+                rows={8}
+                value={notesText}
+                onChange={(e) => {
+                  setNotesText(e.target.value);
+                  setDirty(true);
+                }}
+              />
+            </label>
+          </div>
+        </section>
+      )}
+
+      {error && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+
+      {/* แถบยอดรวม + ปุ่มบันทึก */}
+      <div className="fixed inset-x-0 bottom-16 z-20 mx-auto max-w-md px-4 md:bottom-4 md:left-56 md:max-w-3xl">
+        <div className="flex items-center gap-3 rounded-2xl bg-brand-navy px-4 py-3 text-white shadow-lg">
+          <div className="min-w-0 flex-1">
+            <div className="text-[11px] text-white/70">
+              ยอดชำระสุทธิ {q.vat > 0 ? `(รวม VAT ${bahtShort(q.vat)}%)` : ""}
+            </div>
+            <div className="truncate text-lg font-bold">฿{baht(totals.total)}</div>
+          </div>
+          <button
+            type="button"
+            onClick={save}
+            disabled={saving}
+            className="rounded-xl bg-brand-red px-5 py-2.5 text-sm font-semibold text-white shadow hover:opacity-90 disabled:opacity-60"
+          >
+            {saving ? "กำลังบันทึก..." : "บันทึก"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// บรรทัดรายการ — เซลเห็นอย่างเดียว, คนแก้ราคาได้แก้ทุกช่อง
+function LineEditor({ line, full, onChange, onRemove }: { line: Line; full: boolean; onChange: (l: Line) => void; onRemove?: () => void }) {
+  const [title, ...rest] = line.desc.split("\n");
+  if (!full)
+    return (
+      <div className="rounded-xl bg-gray-50 p-3 text-sm">
+        <div className="flex justify-between gap-3">
+          <span className="font-medium text-gray-800">{title}</span>
+          <span className="shrink-0 font-semibold text-brand-navy">฿{bahtShort(lineAmount(line))}</span>
+        </div>
+        {rest.length > 0 && <p className="mt-1 whitespace-pre-line text-xs text-gray-500">{rest.join("\n")}</p>}
+      </div>
+    );
+  const set = (patch: Partial<Line>) => onChange({ ...line, ...patch });
+  return (
+    <div className="space-y-2 rounded-xl border border-gray-200 p-3 text-sm">
+      <textarea
+        className="w-full rounded-lg border border-gray-200 px-2 py-1.5 text-sm"
+        rows={Math.min(8, Math.max(2, line.desc.split("\n").length))}
+        value={line.desc}
+        placeholder="รายละเอียด"
+        onChange={(e) => set({ desc: e.target.value })}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-1">
+          จำนวน
+          <input type="number" className="w-16 rounded-lg border border-gray-200 px-2 py-1" value={line.qty} onChange={(e) => set({ qty: Number(e.target.value) || 0 })} />
+        </label>
+        <input className="w-16 rounded-lg border border-gray-200 px-2 py-1" value={line.unit} onChange={(e) => set({ unit: e.target.value })} />
+        <label className="flex items-center gap-1">
+          ราคา
+          <input type="number" className="w-28 rounded-lg border border-gray-200 px-2 py-1" value={line.price} onChange={(e) => set({ price: Number(e.target.value) || 0 })} />
+        </label>
+        <label className="flex items-center gap-1">
+          ส่วนลด
+          <input type="number" min={0} className="w-24 rounded-lg border border-gray-200 px-2 py-1" value={line.disc} onChange={(e) => set({ disc: Math.max(0, Number(e.target.value) || 0) })} />
+        </label>
+        <span className="ml-auto font-semibold text-brand-navy">฿{bahtShort(lineAmount(line))}</span>
+        {onRemove && (
+          <button type="button" onClick={onRemove} className="text-xs text-red-600 hover:underline">
+            ลบ
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
