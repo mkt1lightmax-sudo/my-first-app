@@ -129,7 +129,8 @@ function buildQuote(input, settings, opts = {}) {
     optLines = inOpts.map(freeLine).filter((l) => l.desc);
     billDisc = num(q.billDisc, 0, 100000000);
     vat = num(q.vat ?? settings.defaults.vat, 0, 30);
-    priceMode = q.priceMode === "inc" ? "inc" : "ex";
+    // ราคาในระบบเป็นราคาก่อน VAT เสมอ — บวก VAT ให้ทุกใบ (ใบเดิมจากระบบเก่าที่ตั้ง "รวม VAT" คงไว้แบบเดิม)
+    priceMode = keep?.priceMode === "inc" ? "inc" : "ex";
     notes = (Array.isArray(q.notes) ? q.notes : settings.notes)
       .slice(0, 60)
       .map((n) => (typeof n === "string" ? n.replace(/\s+$/, "").slice(0, 1000) : ""))

@@ -108,6 +108,7 @@ export default function QuoteFormPage() {
             // คัดลอก: วันที่ใหม่ เงื่อนไขปัจจุบัน
             data.issueDate = bangkokToday();
             data.notes = st.settings.notes;
+            data.priceMode = "ex";
             delete data.company;
             delete data.bank;
           }
@@ -596,17 +597,9 @@ export default function QuoteFormPage() {
               <span className="mb-1 block text-gray-600">VAT (%)</span>
               <input type="number" min={0} max={30} className={input} value={q.vat} onChange={(e) => update((d) => void (d.vat = Math.max(0, Math.min(30, Number(e.target.value) || 0))))} />
             </label>
-            <div className="text-sm">
-              <span className="mb-1 block text-gray-600">ราคาที่ใส่</span>
-              <div className="flex gap-2">
-                <button type="button" className={chip(q.priceMode === "ex")} onClick={() => update((d) => void (d.priceMode = "ex"))}>
-                  ก่อน VAT
-                </button>
-                <button type="button" className={chip(q.priceMode === "inc")} onClick={() => update((d) => void (d.priceMode = "inc"))}>
-                  รวม VAT แล้ว
-                </button>
-              </div>
-            </div>
+            {q.priceMode === "inc" && (
+              <p className="self-end text-xs text-amber-700">ใบนี้มาจากระบบเดิม ราคาที่ใส่รวม VAT แล้ว (ระบบใหม่บวก VAT ให้เองทุกใบ)</p>
+            )}
             <label className="block text-sm sm:col-span-2">
               <span className="mb-1 block text-gray-600">หมายเหตุ (บรรทัดละข้อ เว้นวรรคหน้า = ข้อย่อย)</span>
               <textarea
