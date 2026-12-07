@@ -225,7 +225,7 @@ export default function QuoteFormPage() {
   }
 
   // ---- อุปกรณ์เสริม ----
-  const fitCatalog = settings.catalog.filter((c) => catalogFits(c, selectedPkg));
+  const fitCatalog = selectedPkg ? settings.catalog.filter((c) => catalogFits(c, selectedPkg)) : [];
 
   function applyMatch(m: Match) {
     update((d) => {
@@ -443,9 +443,10 @@ export default function QuoteFormPage() {
       </section>
 
       {/* อุปกรณ์เสริม */}
-      {(fitCatalog.length > 0 || full || q.opts.some((l) => !l.catId)) && (
+      {(!selectedPkg || fitCatalog.length > 0 || full || q.opts.some((l) => !l.catId)) && (
         <section className={card}>
           <h2 className="mb-3 font-semibold text-gray-800">อุปกรณ์เสริม</h2>
+          {!selectedPkg && <p className="text-sm text-gray-400">เลือกแพ็กเกจก่อน แล้วอุปกรณ์เสริมจะขึ้นตามยี่ห้อและขนาด</p>}
           <div className="space-y-2">
             {fitCatalog.map((cat) => {
               const idx = q.opts.findIndex((l) => l.catId === cat.id);
@@ -455,7 +456,10 @@ export default function QuoteFormPage() {
                   <label className="flex cursor-pointer items-start gap-3">
                     <input type="checkbox" className="mt-1 h-4 w-4 accent-brand-navy" checked={!!l} onChange={(e) => toggleCat(cat.id, e.target.checked)} />
                     <span className="flex-1">
-                      <span className="block text-sm font-medium text-gray-800">{cat.name}</span>
+                      <span className="block text-sm font-medium text-gray-800">{cat.name.split("\n")[0]}</span>
+                      {l && cat.name.includes("\n") && (
+                        <span className="block whitespace-pre-line text-xs text-gray-400">{cat.name.split("\n").slice(1).join("\n")}</span>
+                      )}
                       <span className="text-xs text-gray-500">
                         ฿{bahtShort(cat.price)} / {cat.unit}
                         {cat.perPanel ? ` × จำนวนแผง${selectedPkg ? ` (${selectedPkg.panels})` : ""}` : ""}

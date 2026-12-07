@@ -1,7 +1,7 @@
 // ใบเสนอราคา — ชนิดข้อมูล + คำนวณยอด (สำเนาของ server/lib/quoteCalc.js ใช้แสดงผลทันที เซิร์ฟเวอร์คำนวณซ้ำตอนบันทึก)
 
 export type Pkg = { id: string; name: string; unit: string; price: number; panels: number; phase: 1 | 3; brand: string; kw: number; desc: string };
-export type Cat = { id: string; name: string; unit: string; price: number; perPanel: 0 | 1; kw: number };
+export type Cat = { id: string; name: string; unit: string; price: number; perPanel: 0 | 1; kw: number; brand?: string };
 export type QuoteSettings = {
   company: { name: string; taxId: string; address: string; phone: string; line: string; email: string; web: string };
   bank: { name: string; account: string; number: string };
@@ -197,7 +197,8 @@ export function bangkokToday() {
 }
 
 // อุปกรณ์เสริมใช้กับแพ็กเกจนี้ได้ไหม (kw = 0 ใช้ได้ทุกขนาด)
-export const catalogFits = (c: Cat, pkg: Pkg | null | undefined) => !c.kw || (!!pkg && Number(pkg.kw) === Number(c.kw));
+export const catalogFits = (c: Cat, pkg: Pkg | null | undefined) =>
+  (!c.kw || (!!pkg && Number(pkg.kw) === Number(c.kw))) && (!c.brand || (!!pkg && pkg.brand === c.brand));
 
 export function packageLine(p: Pkg): Line {
   return { desc: p.desc ? `${p.name}\n${p.desc}` : p.name, qty: 1, unit: p.unit, price: p.price, disc: 0, inc: 1, lock: 1, pkgId: p.id };

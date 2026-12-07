@@ -9,7 +9,7 @@ import { staffRoleLabel } from "../../lib/staff";
 // ราคาเก็บในฐานข้อมูล ไม่อยู่ในโค้ด
 
 type Pkg = { id: string; name: string; unit: string; price: number; panels: number; phase: 1 | 3; brand: string; kw: number; desc: string };
-type Cat = { id: string; name: string; unit: string; price: number; perPanel: 0 | 1; kw: number };
+type Cat = { id: string; name: string; unit: string; price: number; perPanel: 0 | 1; kw: number; brand?: string };
 type Settings = {
   company: { name: string; taxId: string; address: string; phone: string; line: string; email: string; web: string };
   bank: { name: string; account: string; number: string };
@@ -242,11 +242,11 @@ export default function QuoteSettingsPage() {
 
         {tab === "catalog" && (
           <>
-            <p className="text-xs text-gray-500">"ตามจำนวนแผง" = จำนวนเท่ากับแผงของแพ็กเกจ (เซลแก้ไม่ได้) · ขนาดระบบ 0 = แสดงทุกขนาด</p>
+            <p className="text-xs text-gray-500">"ตามจำนวนแผง" = จำนวนเท่ากับแผงของแพ็กเกจ (เซลแก้ไม่ได้) · ขนาดระบบ 0 = แสดงทุกขนาด · ยี่ห้อว่าง = แสดงทุกยี่ห้อ</p>
             {s.catalog.map((c, i) => (
               <div key={c.id} className="space-y-2 rounded-2xl border border-gray-200 bg-white p-3">
                 <textarea rows={2} className={input} value={c.name} placeholder="ชื่อรายการ" onChange={(e) => update((d) => void (d.catalog[i].name = e.target.value))} />
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   <Field label="ราคา">
                     <input type="number" className={input} value={c.price} onChange={(e) => update((d) => void (d.catalog[i].price = Number(e.target.value)))} />
                   </Field>
@@ -255,6 +255,16 @@ export default function QuoteSettingsPage() {
                   </Field>
                   <Field label="เฉพาะระบบ (kW)">
                     <input type="number" className={input} value={c.kw} onChange={(e) => update((d) => void (d.catalog[i].kw = Number(e.target.value)))} />
+                  </Field>
+                  <Field label="เฉพาะยี่ห้อ">
+                    <select className={input} value={c.brand || ""} onChange={(e) => update((d) => void (d.catalog[i].brand = e.target.value))}>
+                      <option value="">ทุกยี่ห้อ</option>
+                      {[...new Set(s.packages.map((p) => p.brand).filter(Boolean))].map((b) => (
+                        <option key={b} value={b}>
+                          {b}
+                        </option>
+                      ))}
+                    </select>
                   </Field>
                 </div>
                 <div className="flex items-center justify-between">
@@ -269,7 +279,7 @@ export default function QuoteSettingsPage() {
               </div>
             ))}
             <button
-              onClick={() => update((d) => void d.catalog.push({ id: newId("c", d.catalog), name: "", unit: "ชุด", price: 0, perPanel: 0, kw: 0 }))}
+              onClick={() => update((d) => void d.catalog.push({ id: newId("c", d.catalog), name: "", unit: "ชุด", price: 0, perPanel: 0, kw: 0, brand: "" }))}
               className="w-full rounded-2xl border border-dashed border-gray-300 py-3 text-sm text-brand-navy"
             >
               + เพิ่มอุปกรณ์เสริม

@@ -73,8 +73,9 @@ function packageLine(p, qty = 1) {
   };
 }
 
-// รายการอุปกรณ์เสริมใช้ได้กับแพ็กเกจนี้ไหม (kw = 0 ใช้ได้ทุกขนาด)
-const catalogFits = (c, pkg) => !c.kw || (pkg && Number(pkg.kw) === Number(c.kw));
+// รายการอุปกรณ์เสริมใช้ได้กับแพ็กเกจนี้ไหม (kw = 0 ใช้ได้ทุกขนาด, brand ว่าง = ทุกยี่ห้อ)
+const catalogFits = (c, pkg) =>
+  (!c.kw || (pkg && Number(pkg.kw) === Number(c.kw))) && (!c.brand || (pkg && pkg.brand === c.brand));
 
 // รายการที่แอดมินพิมพ์เอง/แก้ราคาเอง
 function freeLine(l) {

@@ -51,6 +51,7 @@ function normalize(input) {
     price: num(x?.price, 0, 100000000),
     perPanel: x?.perPanel ? 1 : 0, // จำนวน = จำนวนแผงของแพ็กเกจ
     kw: num(x?.kw, 0, 10000), // 0 = แสดงทุกขนาดระบบ
+    brand: str(x?.brand, 40), // ว่าง = ใช้ได้ทุกยี่ห้อ
   }));
   for (const list of [packages, catalog]) {
     if (new Set(list.map((x) => x.id)).size !== list.length) throw new SettingsError("รหัสรายการซ้ำกัน");
