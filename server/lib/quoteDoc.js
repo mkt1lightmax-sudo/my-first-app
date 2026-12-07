@@ -1,5 +1,6 @@
 // สร้าง/ตรวจข้อมูลใบเสนอราคาก่อนบันทึก — เซิร์ฟเวอร์เป็นคนตัดสินเสมอ (ไม่เชื่อตัวเลขจากหน้าเว็บ)
 // เซล: ราคา/ข้อความดึงจากการตั้งค่า, ใส่ส่วนลดไม่ได้, VAT/หมายเหตุใช้ค่ากลาง, ราคาแบบก่อน VAT เท่านั้น
+const crypto = require("crypto");
 const { computeTotals, r2 } = require("./quoteCalc");
 
 class QuoteError extends Error {}
@@ -173,11 +174,34 @@ function buildQuote(input, settings, opts = {}) {
     // สำเนา ณ วันสร้าง — แก้การตั้งค่าทีหลังไม่กระทบใบเก่า
     company: keep?.company || settings.company,
     bank: keep?.bank || settings.bank,
-    ...(keep?.sig ? { sig: keep.sig } : {}),
   };
   doc.totals = computeTotals(doc);
+  // ลายเซ็นเดิมอยู่ต่อเฉพาะเมื่อเนื้อหาที่เซ็นรับรองไว้ไม่เปลี่ยน (ชื่อลูกค้า รายการ ราคา ส่วนลด VAT วิธีชำระ หมายเหตุ)
+  const h = sigHash(doc);
+  const sig = {};
+  for (const role of ["issuer", "approver"]) {
+    if (keep?.sig?.[role]?.hash === h) sig[role] = keep.sig[role];
+  }
+  doc.sig = sig;
   doc.validUntil = addDays(doc.issueDate, doc.validDays);
   return doc;
+}
+
+// ลายนิ้วมือของสิ่งที่ลายเซ็นรับรอง
+function sigHash(q) {
+  const pick = (rows) =>
+    (rows || []).map((l) => [l.desc || "", Number(l.qty) || 0, l.unit || "", Number(l.price) || 0, Number(l.disc) || 0, Number(l.inc) ? 1 : 0]);
+  const payload = [
+    q.customer?.name || "",
+    pick(q.main),
+    pick(q.opts),
+    Number(q.billDisc) || 0,
+    Number(q.vat) || 0,
+    q.priceMode || "ex",
+    q.payMode || "cash",
+    (q.notes || []).slice(),
+  ];
+  return crypto.createHash("sha256").update(JSON.stringify(payload)).digest("hex").slice(0, 32);
 }
 
 function addDays(isoDate, days) {
@@ -186,4 +210,4 @@ function addDays(isoDate, days) {
   return d.toISOString().slice(0, 10);
 }
 
-module.exports = { buildQuote, QuoteError, formatThaiPhone, formatTaxId, bangkokToday, catalogFits, addDays };
+module.exports = { sigHash, buildQuote, QuoteError, formatThaiPhone, formatTaxId, bangkokToday, catalogFits, addDays };

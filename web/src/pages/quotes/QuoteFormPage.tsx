@@ -250,6 +250,11 @@ export default function QuoteFormPage() {
         <h1 className="text-xl font-bold text-brand-navy">{id ? "แก้ใบเสนอราคา" : "สร้างใบเสนอราคา"}</h1>
         <p className="text-xs text-gray-500">{docNo ? `เลขที่ ${docNo}` : "เลขที่ใบจะออกให้อัตโนมัติเมื่อบันทึก"}</p>
       </div>
+      {id && (q.sig?.issuer || q.sig?.approver) && (
+        <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">
+          ใบนี้ลงนามแล้ว — ถ้าแก้ชื่อลูกค้า รายการ ราคา ส่วนลด VAT วิธีชำระ หรือหมายเหตุ ลายเซ็นจะถูกยกเลิก ต้องเซ็นใหม่
+        </p>
+      )}
 
       {/* ลูกค้า */}
       <section className={card}>

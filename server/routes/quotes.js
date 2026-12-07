@@ -5,7 +5,7 @@ const { query } = require("../db/pool");
 const { requireAuth } = require("../middleware/auth");
 const { can, requireOwner } = require("../lib/permissions");
 const quoteSettings = require("../lib/quoteSettings");
-const { buildQuote, QuoteError } = require("../lib/quoteDoc");
+const { buildQuote, QuoteError, sigHash, bangkokToday } = require("../lib/quoteDoc");
 
 const router = express.Router();
 
@@ -159,6 +159,57 @@ router.get("/me", requireAuth, async (req, res) => {
   res.json({ ok: true, branch: r.rows[0]?.quote_branch || null, full: can(req.staff, "quotes.editPrice"), canCreate: can(req.staff, "quotes.create") });
 });
 
+// ---------- ลายเซ็นของฉัน (เซ็นครั้งเดียว ใช้ซ้ำทุกใบ) ----------
+const SIG_RE = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
+const SIG_MAX = 150000;
+
+router.get("/me/signature", requireAuth, async (req, res) => {
+  if (!can(req.staff, "quotes.create")) return res.status(403).json(NO_RIGHT);
+  const r = await query("SELECT signature_png FROM staff WHERE id = $1", [req.staff.id]);
+  res.json({ ok: true, img: r.rows[0]?.signature_png || null });
+});
+
+router.put("/me/signature", requireAuth, async (req, res) => {
+  if (!can(req.staff, "quotes.create")) return res.status(403).json(NO_RIGHT);
+  const img = String(req.body?.img || "");
+  if (!SIG_RE.test(img) || img.length > SIG_MAX) return res.status(400).json({ ok: false, error: "รูปลายเซ็นไม่ถูกต้องหรือใหญ่เกินไป — ลองเซ็นใหม่" });
+  await query("UPDATE staff SET signature_png = $2 WHERE id = $1", [req.staff.id, img]);
+  res.json({ ok: true, img });
+});
+
+router.delete("/me/signature", requireAuth, async (req, res) => {
+  await query("UPDATE staff SET signature_png = NULL WHERE id = $1", [req.staff.id]);
+  res.json({ ok: true });
+});
+
+// ---------- โลโก้ + ตราประทับบริษัท (เก็บในฐานข้อมูล ไม่อยู่ใน repo สาธารณะ) ----------
+const IMG_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+router.get("/images", requireAuth, async (req, res) => {
+  if (!can(req.staff, "quotes.view")) return res.status(403).json(NO_RIGHT);
+  const r = await query("SELECT value FROM app_settings WHERE key = 'quote_images'");
+  const v = r.rows[0]?.value || {};
+  res.set("Cache-Control", "private, max-age=300");
+  res.json({ ok: true, logo: v.logo || null, stamp: v.stamp || null });
+});
+
+router.put("/images", requireAuth, requireOwner, async (req, res) => {
+  const cur = (await query("SELECT value FROM app_settings WHERE key = 'quote_images'")).rows[0]?.value || {};
+  const next = { ...cur };
+  for (const k of ["logo", "stamp"]) {
+    if (!(k in (req.body || {}))) continue;
+    const v = req.body[k];
+    if (v === null || v === "") delete next[k];
+    else if (typeof v === "string" && IMG_RE.test(v) && v.length <= 600000) next[k] = v;
+    else return res.status(400).json({ ok: false, error: "รูปไม่ถูกต้อง หรือใหญ่เกิน 400KB" });
+  }
+  await query(
+    `INSERT INTO app_settings (key, value, updated_at) VALUES ('quote_images', $1, now())
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+    [JSON.stringify(next)]
+  );
+  res.json({ ok: true, logo: next.logo || null, stamp: next.stamp || null });
+});
+
 router.get("/:id", requireAuth, async (req, res) => {
   if (!can(req.staff, "quotes.view")) return res.status(403).json(NO_RIGHT);
   const params = [Number(req.params.id) || 0];
@@ -239,6 +290,30 @@ router.put("/:id/status", requireAuth, async (req, res) => {
     "UPDATE quotes SET status = $2, deposit_amount = $3, deposit_date = $4, updated_by = $5, updated_at = now() WHERE id = $1",
     [old.id, status, amount, date, req.staff.id]
   );
+  const row = (await query(`${SELECT} WHERE q.id = $1`, [old.id])).rows[0];
+  res.json({ ok: true, quote: toJson(row, req.staff) });
+});
+
+// ลงนาม / ยกเลิกลงนาม — ผู้ออกเอกสาร: คนที่แก้ใบนี้ได้, ผู้อนุมัติ: เจ้าของเท่านั้น
+router.post("/:id/sign", requireAuth, async (req, res) => {
+  const old = (await query("SELECT * FROM quotes WHERE id = $1", [Number(req.params.id) || 0])).rows[0];
+  if (!old) return res.status(404).json({ ok: false, error: "ไม่พบใบเสนอราคา" });
+  const role = req.body?.role;
+  const action = req.body?.action === "clear" ? "clear" : "sign";
+  if (!["issuer", "approver"].includes(role)) return res.status(400).json({ ok: false, error: "ข้อมูลไม่ถูกต้อง" });
+  if (role === "approver" ? !req.staff.is_owner : !canEditQuote(req.staff, old)) {
+    return res.status(403).json({ ok: false, error: role === "approver" ? "ลงนามผู้อนุมัติได้เฉพาะเจ้าของ" : "คุณลงนามใบนี้ไม่ได้" });
+  }
+  const data = old.data || {};
+  data.sig = data.sig && typeof data.sig === "object" ? data.sig : {};
+  if (action === "clear") {
+    delete data.sig[role];
+  } else {
+    const me = (await query("SELECT name, signature_png FROM staff WHERE id = $1", [req.staff.id])).rows[0];
+    if (!me?.signature_png) return res.status(400).json({ ok: false, code: "no_signature", error: "ยังไม่มีลายเซ็นของคุณ — เซ็นก่อนครั้งแรก" });
+    data.sig[role] = { img: me.signature_png, by: me.name, uid: req.staff.id, at: bangkokToday(), hash: sigHash(data) };
+  }
+  await query("UPDATE quotes SET data = $2, updated_by = $3, updated_at = now() WHERE id = $1", [old.id, JSON.stringify(data), req.staff.id]);
   const row = (await query(`${SELECT} WHERE q.id = $1`, [old.id])).rows[0];
   res.json({ ok: true, quote: toJson(row, req.staff) });
 });

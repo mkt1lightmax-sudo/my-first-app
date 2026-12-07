@@ -46,7 +46,9 @@ export type QuoteData = {
   company?: QuoteSettings["company"];
   bank?: QuoteSettings["bank"];
   totals?: Totals;
+  sig?: { issuer?: QuoteSig; approver?: QuoteSig };
 };
+export type QuoteSig = { img: string; by: string; uid?: number; at: string; hash?: string };
 
 export type QuoteStatus = "draft" | "sent" | "deposit" | "won" | "lost";
 export const QUOTE_STATUSES: QuoteStatus[] = ["draft", "sent", "deposit", "won", "lost"];
