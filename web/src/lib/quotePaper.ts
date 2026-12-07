@@ -19,7 +19,7 @@ export const PAPER_CSS = `
 .qp .p-title div{font-size:11px;letter-spacing:.2em;color:var(--p-orange);font-weight:600;margin-top:4px}
 .qp .p-rule{height:3px;background:#DADDE3;margin:12px 0 14px}
 .qp .p-info{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:18px;margin-bottom:16px}
-.qp dl{margin:0;display:grid;grid-template-columns:88px minmax(0,1fr);gap:5px 8px;align-items:start}
+.qp dl{margin:0;display:grid;grid-template-columns:88px minmax(0,1fr);gap:5px 8px;align-items:start;align-content:start}
 .qp dt{font-weight:600;color:var(--p-navy)}
 .qp dd{margin:0;min-width:0;white-space:pre-line;overflow-wrap:anywhere}
 .qp .p-meta{background:var(--p-tint);padding:10px 12px;border-radius:4px;align-self:start}
