@@ -65,7 +65,27 @@ const EDITABLE_FIELDS = [
   "recommended_battery_kwh",
   "notes",
   "status",
+  // โครงการโซลาร์ภาคประชาชน (ข้อมูลจากเว็บรัฐ)
+  "pp_ref",
+  "pp_kw",
+  "pp_install",
+  "pp_sell",
+  "pp_loan",
+  "pp_contact_by",
+  "pp_view_until",
 ];
+
+// เลขคำขอ: ตัวพิมพ์ใหญ่ ไม่มีช่องว่าง / วันที่ต้องเป็น YYYY-MM-DD / ข้อความยาวไม่เกิน 100
+const PP_DATE = /^\d{4}-\d{2}-\d{2}$/;
+function cleanPp(body) {
+  for (const f of ["pp_ref", "pp_kw", "pp_install", "pp_sell", "pp_loan", "pp_contact_by", "pp_view_until"]) {
+    if (!(f in body)) continue;
+    let v = body[f] == null ? "" : String(body[f]).trim().slice(0, 100);
+    if (f === "pp_ref") v = v.replace(/\s+/g, "").toUpperCase();
+    if (f === "pp_view_until" && v && !PP_DATE.test(v)) v = "";
+    body[f] = v || null;
+  }
+}
 
 // ช่องบังคับ: ชื่อ, เบอร์โทร (ตัวเลข 9–10 หลัก), ที่อยู่หรือลิงก์แผนที่ — คืนข้อความ error หรือ null
 function validateRequired(s) {
@@ -158,6 +178,7 @@ function tryCalculate(survey) {
 }
 
 router.post("/", requireAuth, requirePermission("customers.create"), async (req, res) => {
+  cleanPp(req.body);
   if ("map_url" in req.body) req.body.map_url = cleanMapUrl(req.body.map_url);
   const invalid = validateRequired(req.body);
   if (invalid) return res.status(400).json({ ok: false, error: invalid });
@@ -210,7 +231,7 @@ router.get("/", requireAuth, async (req, res) => {
   }
   if (req.query.q) {
     params.push(`%${String(req.query.q).trim()}%`);
-    conditions.push(`(customer_code ILIKE $${params.length} OR customer_name ILIKE $${params.length} OR customer_phone ILIKE $${params.length})`);
+    conditions.push(`(customer_code ILIKE $${params.length} OR customer_name ILIKE $${params.length} OR customer_phone ILIKE $${params.length} OR pp_ref ILIKE $${params.length})`);
   }
   if (req.query.sales_staff_id) {
     params.push(req.query.sales_staff_id);
@@ -221,7 +242,7 @@ router.get("/", requireAuth, async (req, res) => {
     conditions.push(`created_by = $${params.length}`);
   }
 
-  const where = `WHERE ${conditions.map((c) => c.replace(/\b(deleted_at|status|created_by|sales_staff_id|customer_code|customer_name|customer_phone)\b/g, "s.$1")).join(" AND ")}`;
+  const where = `WHERE ${conditions.map((c) => c.replace(/\b(deleted_at|status|created_by|sales_staff_id|customer_code|customer_name|customer_phone|pp_ref)\b/g, "s.$1")).join(" AND ")}`;
   const result = await query(
     `SELECT s.*, st.name AS created_by_name, ss.name AS sales_name
      FROM surveys s LEFT JOIN staff st ON st.id = s.created_by LEFT JOIN staff ss ON ss.id = s.sales_staff_id
@@ -340,6 +361,7 @@ router.patch("/:id", requireAuth, requirePermission("customers.edit"), async (re
     return res.status(404).json({ ok: false, error: "survey not found" });
   }
   if (!(await canEditSurvey(req.staff, existing.rows[0]))) return res.status(403).json(NOT_YOURS);
+  cleanPp(req.body);
   if ("map_url" in req.body) req.body.map_url = cleanMapUrl(req.body.map_url);
   if ("sales_staff_id" in req.body) {
     const next = req.body.sales_staff_id ? Number(req.body.sales_staff_id) : null;

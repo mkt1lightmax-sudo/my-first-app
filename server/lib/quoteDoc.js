@@ -48,7 +48,7 @@ function cleanCustomer(c = {}) {
     address: str(c.address, 500),
     email,
     taxId,
-    regNo: str(c.regNo, 40),
+    regNo: str(c.regNo, 40).replace(/\s+/g, "").toUpperCase(),
     project: str(c.project, 200),
     sales: str(c.sales, 100),
   };

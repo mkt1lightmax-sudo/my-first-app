@@ -52,6 +52,7 @@ import {
   type RequestedPhoto,
 } from "../../lib/survey";
 import FormSection from "../../components/FormSection";
+import { emptyPp, parsePpText, PP_FIELDS, type SolarPp } from "../../lib/solarPp";
 import MapPinPicker, { googleMapsUrl } from "../../components/MapPinPicker";
 import RadioGroup from "../../components/RadioGroup";
 import CheckboxGroup from "../../components/CheckboxGroup";
@@ -106,6 +107,24 @@ export default function SurveyFormPage() {
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [customerAddress, setCustomerAddress] = useState("");
+
+  // โซลาร์ภาคประชาชน
+  const [pp, setPp] = useState<SolarPp>(emptyPp);
+  const [ppOpen, setPpOpen] = useState(false);
+  const [ppPaste, setPpPaste] = useState("");
+  const [ppMsg, setPpMsg] = useState("");
+  function applyPaste() {
+    const got = parsePpText(ppPaste);
+    const { name, phone, ...fields } = got;
+    const keys = Object.keys(fields) as (keyof SolarPp)[];
+    setPp((cur) => ({ ...cur, ...fields }));
+    const extra: string[] = [];
+    if (name && !customerName.trim()) (setCustomerName(name), extra.push("ชื่อ"));
+    if (phone && !customerPhone.trim()) (setCustomerPhone(phone), extra.push("เบอร์"));
+    const n = keys.length + extra.length;
+    setPpMsg(n ? `ดึงข้อมูลได้ ${n} ช่อง — ตรวจอีกครั้งก่อนบันทึก` : "ไม่พบข้อมูลในข้อความนี้ — กรอกเองด้านล่างได้");
+    if (n) setPpPaste("");
+  }
 
   // หมวด 1: ประเภทสถานที่
   const [siteType, setSiteType] = useState<SiteType | "">("");
@@ -170,6 +189,10 @@ export default function SurveyFormPage() {
         setCustomerName(str(v.customer_name));
         setCustomerPhone(str(v.customer_phone));
         setCustomerAddress(str(v.customer_address));
+        const loaded = emptyPp();
+        for (const f of PP_FIELDS) loaded[f.key] = str(v[f.key]);
+        setPp(loaded);
+        if (loaded.pp_ref || loaded.pp_kw) setPpOpen(true);
         setMapUrl(str(v.map_url));
         setSalesStaffId(v.sales_staff_id ? String(v.sales_staff_id) : "");
         if (v.latitude != null && v.longitude != null) setPin({ lat: Number(v.latitude), lng: Number(v.longitude) });
@@ -301,6 +324,7 @@ export default function SurveyFormPage() {
         roof_direction: roofDirection || undefined,
 
         notes: notes || undefined,
+        ...Object.fromEntries(PP_FIELDS.map((f) => [f.key, pp[f.key].trim() || undefined])),
       };
       if (isEditing) {
         // แก้ไข: ช่องที่ลบออกให้เป็นค่าว่างจริง (ไม่ใช่ข้ามไป)
@@ -391,6 +415,51 @@ export default function SurveyFormPage() {
               }}
             />
           </div>
+          )}
+        </FormSection>
+
+        <FormSection title="โครงการโซลาร์ภาคประชาชน">
+          {!ppOpen ? (
+            <button type="button" onClick={() => setPpOpen(true)} className="rounded-lg border border-dashed px-3 py-2 text-sm text-gray-600 hover:bg-gray-50">
+              + ลูกค้ามีเลขคำขอ CB-… (กรอกข้อมูลโครงการ)
+            </button>
+          ) : (
+            <div className="space-y-3">
+              <div className="rounded-lg bg-gray-50 p-3">
+                <label className={labelClass}>วางข้อความจากเว็บโซลาร์ภาคประชาชน</label>
+                <textarea
+                  value={ppPaste}
+                  onChange={(e) => setPpPaste(e.target.value)}
+                  rows={3}
+                  placeholder="คัดลอกข้อมูลลูกค้าทั้งหน้าจากเว็บรัฐ แล้ววางที่นี่"
+                  className={inputClass}
+                />
+                <button
+                  type="button"
+                  onClick={applyPaste}
+                  disabled={!ppPaste.trim()}
+                  className="mt-2 w-full rounded-lg bg-brand-navy py-2.5 text-sm font-semibold text-white disabled:opacity-50 sm:w-auto sm:px-4"
+                >
+                  แยกข้อมูลใส่ช่องให้
+                </button>
+                {ppMsg && <p className="mt-2 text-xs text-gray-600">{ppMsg}</p>}
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {PP_FIELDS.map((f) => (
+                  <div key={f.key}>
+                    <label className={labelClass}>{f.label}</label>
+                    <input
+                      type={f.key === "pp_view_until" ? "date" : "text"}
+                      inputMode={f.key === "pp_kw" ? "decimal" : undefined}
+                      value={pp[f.key]}
+                      onChange={(e) => setPp((cur) => ({ ...cur, [f.key]: f.key === "pp_ref" ? e.target.value.toUpperCase() : e.target.value }))}
+                      placeholder={f.placeholder}
+                      className={inputClass}
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
         </FormSection>
 

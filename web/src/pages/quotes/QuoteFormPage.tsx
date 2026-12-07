@@ -35,8 +35,8 @@ const chip = (on: boolean) =>
   }`;
 const card = "rounded-2xl border border-gray-100 bg-white p-4 shadow-sm";
 
-type Match = { id: number; customer_code: string | null; customer_name: string | null; customer_phone: string | null; customer_address: string | null };
-type Survey = { id: number; customer_name: string | null; customer_phone: string | null; customer_address: string | null; sales_name: string | null };
+type Match = { id: number; customer_code: string | null; customer_name: string | null; customer_phone: string | null; customer_address: string | null; pp_ref?: string | null };
+type Survey = { id: number; customer_name: string | null; customer_phone: string | null; customer_address: string | null; sales_name: string | null; pp_ref?: string | null };
 
 function emptyQuote(s: QuoteSettings, branchCode: string | null): QuoteData {
   const br = s.branches.find((b) => b.code === branchCode) || s.branches[0];
@@ -122,6 +122,7 @@ export default function QuoteFormPage() {
             name: sv.customer_name || "",
             phone: phone ? phone.display : sv.customer_phone || "",
             address: sv.customer_address || "",
+            regNo: sv.pp_ref || data.customer.regNo || "",
             sales: sv.sales_name || "",
           };
         }
@@ -232,6 +233,7 @@ export default function QuoteFormPage() {
     update((d) => {
       d.customer.name = m.customer_name || d.customer.name;
       if (m.customer_address) d.customer.address = m.customer_address;
+      if (m.pp_ref && !d.customer.regNo) d.customer.regNo = m.pp_ref;
     });
     setSurveyId(m.id);
     setLinkedByMatch(true);
@@ -354,6 +356,17 @@ export default function QuoteFormPage() {
               }}
             />
             {taxBad && <span className="mt-1 block text-xs text-amber-600">ต้องมี 13 หลัก</span>}
+          </label>
+          <label className="block text-sm">
+            <span className="mb-1 block text-gray-600">เลขคำขอโซลาร์ภาคประชาชน (ถ้ามี)</span>
+            <input
+              className={input}
+              value={c.regNo || ""}
+              maxLength={40}
+              placeholder="CB-…"
+              onChange={(e) => update((d) => void (d.customer.regNo = e.target.value.replace(/\s+/g, "").toUpperCase()))}
+            />
+            <span className="mt-1 block text-xs text-gray-400">แสดงบน PDF เป็น "เลขที่ลงทะเบียน"</span>
           </label>
           <label className="block text-sm">
             <span className="mb-1 block text-gray-600">โครงการ / สถานที่ติดตั้ง</span>

@@ -86,6 +86,7 @@ export type QuoteRow = {
   updatedAt: string;
   data?: QuoteData;
   project?: string;
+  regNo?: string;
   phone?: string;
   sales?: string;
   canEdit: boolean;

@@ -30,6 +30,7 @@ import {
 import SolarResultCard from "../../components/SolarResultCard";
 import CustomerQuotesCard from "../quotes/CustomerQuotesCard";
 import FormSection from "../../components/FormSection";
+import { daysLeft, PP_FIELDS, thaiShortDate } from "../../lib/solarPp";
 import RadioGroup from "../../components/RadioGroup";
 import CheckboxGroup from "../../components/CheckboxGroup";
 
@@ -287,6 +288,30 @@ export default function SurveyDetailPage() {
             </div>
           </dl>
         </FormSection>
+
+        {PP_FIELDS.some((f) => survey[f.key]) && (
+          <FormSection title="โครงการโซลาร์ภาคประชาชน">
+            <dl className="grid grid-cols-2 gap-y-2 text-sm">
+              {PP_FIELDS.filter((f) => survey[f.key]).map((f) => {
+                const v = String(survey[f.key]);
+                const left = f.key === "pp_view_until" ? daysLeft(v) : null;
+                return (
+                  <div key={f.key} className={f.key === "pp_ref" ? "col-span-2" : ""}>
+                    <dt className="text-gray-500">{f.label}</dt>
+                    <dd className={f.key === "pp_ref" ? "font-semibold tracking-wide text-brand-navy" : ""}>
+                      {f.key === "pp_view_until" ? thaiShortDate(v) : f.key === "pp_kw" ? `${v} kW` : v}
+                      {left != null && (
+                        <span className={`ml-2 rounded-full px-2 py-0.5 text-xs ${left <= 14 ? "bg-red-50 text-red-700" : "bg-gray-100 text-gray-600"}`}>
+                          {left < 0 ? "หมดเวลาแล้ว" : `เหลือ ${left} วัน`}
+                        </span>
+                      )}
+                    </dd>
+                  </div>
+                );
+              })}
+            </dl>
+          </FormSection>
+        )}
 
         <FormSection title="1. ประเภทสถานที่">
           <dl className="grid grid-cols-2 gap-y-2 text-sm">
@@ -626,6 +651,13 @@ const FIELD_LABELS: Record<string, string> = {
   documents_received: "เอกสารที่ได้รับ",
   notes: "หมายเหตุ",
   status: "สถานะ",
+  pp_ref: "เลขคำขอโซลาร์ภาคประชาชน",
+  pp_kw: "ขนาดที่วางแผน (kW)",
+  pp_install: "รูปแบบติดตั้ง",
+  pp_sell: "ขายไฟส่วนเกิน",
+  pp_loan: "สินเชื่อธนาคาร",
+  pp_contact_by: "ต้องติดต่อภายใน",
+  pp_view_until: "ดูข้อมูลได้ถึง",
 };
 
 function showValue(v: unknown) {

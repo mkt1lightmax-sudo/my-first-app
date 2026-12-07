@@ -114,9 +114,17 @@ async function createCustomerFromQuote(customer, staff, docNo) {
   for (let attempt = 0; ; attempt++) {
     try {
       const r = await query(
-        `INSERT INTO surveys (created_by, customer_name, customer_phone, customer_address, sales_staff_id, customer_code)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-        [staff.id, customer.name, customer.phone, customer.address, staff.role === "sales" ? staff.id : null, await nextCustomerCode()]
+        `INSERT INTO surveys (created_by, customer_name, customer_phone, customer_address, sales_staff_id, pp_ref, customer_code)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+        [
+          staff.id,
+          customer.name,
+          customer.phone,
+          customer.address,
+          staff.role === "sales" ? staff.id : null,
+          String(customer.regNo || "").replace(/\s+/g, "").toUpperCase() || null,
+          await nextCustomerCode(),
+        ]
       );
       const id = r.rows[0].id;
       await query("INSERT INTO survey_history (survey_id, staff_id, action, changes) VALUES ($1, $2, 'create', $3)", [
@@ -150,7 +158,7 @@ function toJson(row, staff) {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...(row.data ? { data: row.data } : {}),
-    ...(row.project !== undefined ? { project: row.project || "", phone: row.phone || "", sales: row.sales || "" } : {}),
+    ...(row.project !== undefined ? { project: row.project || "", phone: row.phone || "", sales: row.sales || "", regNo: row.reg_no || "" } : {}),
     canEdit: staff ? canEditQuote(staff, row) : false,
   };
 }
@@ -180,7 +188,7 @@ router.get("/", requireAuth, async (req, res) => {
   const r = await query(
     `SELECT q.id, q.doc_no, q.status, q.survey_id, q.branch_code, q.issue_date::text AS issue_date, q.customer_name, q.total, q.payable,
             q.deposit_amount, q.deposit_date::text AS deposit_date, q.created_by, q.created_at, q.updated_at, cb.name AS created_by_name, NULL AS updated_by_name,
-            q.data->'customer'->>'project' AS project, q.data->'customer'->>'phone' AS phone, q.data->'customer'->>'sales' AS sales
+            q.data->'customer'->>'project' AS project, q.data->'customer'->>'phone' AS phone, q.data->'customer'->>'sales' AS sales, q.data->'customer'->>'regNo' AS reg_no
      FROM quotes q LEFT JOIN staff cb ON cb.id = q.created_by
      WHERE ${where.join(" AND ")} ORDER BY q.issue_date DESC, q.id DESC LIMIT 500`,
     params
@@ -255,7 +263,7 @@ router.get("/customers", requireAuth, async (req, res) => {
   if (term) {
     params.push(`%${term}%`);
     const digits = term.replace(/\D/g, "");
-    where += ` AND (s.customer_name ILIKE $2 OR s.customer_code ILIKE $2 OR s.customer_phone ILIKE $2`;
+    where += ` AND (s.customer_name ILIKE $2 OR s.customer_code ILIKE $2 OR s.customer_phone ILIKE $2 OR s.pp_ref ILIKE $2`;
     if (digits.length >= 4) {
       params.push(`%${digits}%`);
       where += ` OR regexp_replace(COALESCE(s.customer_phone,''), '\\D', '', 'g') LIKE $3`;
@@ -263,7 +271,7 @@ router.get("/customers", requireAuth, async (req, res) => {
     where += ")";
   }
   const r = await query(
-    `SELECT s.id, s.customer_code, s.customer_name, s.customer_phone, s.customer_address, s.status,
+    `SELECT s.id, s.customer_code, s.customer_name, s.customer_phone, s.customer_address, s.pp_ref, s.status,
             (s.created_by = ANY($1) OR s.sales_staff_id = ANY($1)
               OR EXISTS (SELECT 1 FROM appointments a WHERE a.survey_id = s.id AND a.assigned_staff_id = ANY($1))) AS mine,
             (SELECT COUNT(*)::int FROM quotes q WHERE q.survey_id = s.id) AS quotes

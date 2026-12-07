@@ -35,6 +35,7 @@ export default function QuoteListPage() {
           r.docNo.toLowerCase().includes(s) ||
           r.customerName.toLowerCase().includes(s) ||
           (r.project || "").toLowerCase().includes(s) ||
+          (r.regNo || "").toLowerCase().includes(s) ||
           (digits.length >= 4 && (r.phone || "").replace(/\D/g, "").includes(digits)))
     );
   }, [rows, search, status]);
