@@ -197,7 +197,10 @@ export function paperHtml(q: QuoteData & { sig?: Sigs }, docNo: string | null, i
 }
 
 // ---------- ดาวน์โหลด PDF (เหมือนเว็บเดิม: วาดหน้า A4 เป็นรูป แล้วตัดหน้าตรงรอยต่อแถว) ----------
-export async function downloadPdf(html: string, docNo: string, fileName: string) {
+// iPhone/iPad: รูปใหญ่เกินที่ Safari รับได้ และดาวน์โหลดตรงไม่ได้ — ใช้ความละเอียดต่ำลง แล้วให้กดแชร์/บันทึกอีกที
+export const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+export async function makePdf(html: string, docNo: string): Promise<Blob> {
   const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas-pro"), import("jspdf")]);
   const host = document.createElement("div");
   host.style.cssText = "position:fixed;left:-10000px;top:0;z-index:-1";
@@ -207,7 +210,7 @@ export async function downloadPdf(html: string, docNo: string, fileName: string)
     if (document.fonts?.ready) await document.fonts.ready;
     await Promise.all([...host.querySelectorAll("img")].map((im) => (im.complete ? null : new Promise((r) => ((im.onload = r), (im.onerror = r))))));
     const el = host.querySelector(".qp") as HTMLElement;
-    const cv = await html2canvas(el, { scale: 2, backgroundColor: "#ffffff", logging: false });
+    const cv = await html2canvas(el, { scale: isIOS() ? 1.5 : 2, backgroundColor: "#ffffff", logging: false });
     const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
     const PW = 210;
     const PH = 297;
@@ -264,10 +267,38 @@ export async function downloadPdf(html: string, docNo: string, fileName: string)
       if (i) pdf.addPage();
       pdf.addImage(pc.toDataURL("image/jpeg", 0.93), "JPEG", (PW - w) / 2, 0, w, ph);
     });
-    pdf.save(fileName);
+    return pdf.output("blob");
   } finally {
     host.remove();
   }
+}
+
+// ดาวน์โหลดในคอม
+export function saveBlob(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+// iPhone: เปิดเมนูแชร์ (บันทึกลงไฟล์ / ส่ง LINE) — ต้องเรียกตรงจากการกดปุ่ม
+export async function sharePdf(blob: Blob, fileName: string): Promise<"shared" | "cancel" | "opened"> {
+  const file = new File([blob], fileName, { type: "application/pdf" });
+  if (navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: fileName });
+      return "shared";
+    } catch (e) {
+      if ((e as Error)?.name === "AbortError") return "cancel";
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  if (!window.open(url, "_blank")) location.href = url;
+  return "opened";
 }
 
 // ---------- พิมพ์ (เปิดหน้าต่างใหม่ที่มีแต่ใบ แล้วสั่งพิมพ์) ----------

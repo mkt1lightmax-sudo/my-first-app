@@ -4,7 +4,7 @@ import { useAuth } from "../../context/AuthContext";
 import { can, isOwner } from "../../lib/permissions";
 import { api, ApiError } from "../../lib/api";
 import { baht, QUOTE_STATUSES, QUOTE_STATUS_LABELS, QUOTE_STATUS_STYLES, thaiDate, type QuoteRow, type QuoteStatus } from "../../lib/quotes";
-import { downloadPdf, PAPER_CSS, paperHtml, printPaper, type PaperImages } from "../../lib/quotePaper";
+import { isIOS, makePdf, saveBlob, sharePdf, PAPER_CSS, paperHtml, printPaper, type PaperImages } from "../../lib/quotePaper";
 import SignaturePad from "./SignaturePad";
 
 // ดูใบเสนอราคา (หน้า A4 เหมือน PDF) + ดาวน์โหลด PDF / พิมพ์ / ลงนาม + สถานะ + เงินมัดจำ
@@ -22,6 +22,7 @@ export default function QuoteViewPage() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfReady, setPdfReady] = useState<Blob | null>(null);
   const [depAmount, setDepAmount] = useState("");
   const [depDate, setDepDate] = useState("");
   const [msg, setMsg] = useState("");
@@ -118,10 +119,14 @@ export default function QuoteViewPage() {
   async function pdf() {
     setPdfBusy(true);
     setMsg("");
+    setPdfReady(null);
     try {
-      await downloadPdf(html, row!.docNo, fileName);
-    } catch {
-      setMsg('สร้าง PDF ไม่สำเร็จ — ใช้ปุ่ม "พิมพ์" แล้วเลือกบันทึกเป็น PDF แทนได้');
+      const blob = await makePdf(html, row!.docNo);
+      if (isIOS()) setPdfReady(blob);
+      else saveBlob(blob, fileName);
+    } catch (e) {
+      const why = e instanceof Error && e.message ? ` (${e.message.slice(0, 120)})` : "";
+      setMsg(`สร้าง PDF ไม่สำเร็จ${why} — ใช้ปุ่ม "พิมพ์" แล้วเลือกบันทึกเป็น PDF แทนได้`);
     } finally {
       setPdfBusy(false);
     }
@@ -180,9 +185,21 @@ export default function QuoteViewPage() {
           </div>
         )}
         <div className="mt-3 flex flex-wrap gap-2">
-          <button onClick={pdf} disabled={pdfBusy || !html} className="rounded-lg bg-brand-navy px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60">
-            {pdfBusy ? "กำลังสร้าง PDF..." : "ดาวน์โหลด PDF"}
-          </button>
+          {pdfReady ? (
+            <button
+              onClick={async () => {
+                const r = await sharePdf(pdfReady, fileName);
+                if (r === "shared") setPdfReady(null);
+              }}
+              className="rounded-lg bg-brand-red px-4 py-2 text-sm font-semibold text-white hover:opacity-90"
+            >
+              แชร์ / บันทึก PDF
+            </button>
+          ) : (
+            <button onClick={pdf} disabled={pdfBusy || !html} className="rounded-lg bg-brand-navy px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60">
+              {pdfBusy ? "กำลังสร้าง PDF..." : "ดาวน์โหลด PDF"}
+            </button>
+          )}
           <button onClick={() => !printPaper(html, row.docNo) && setMsg("เบราว์เซอร์บล็อกหน้าต่างพิมพ์ — อนุญาตป๊อปอัปแล้วลองใหม่")} disabled={!html} className={btn}>
             พิมพ์
           </button>
