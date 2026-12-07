@@ -25,7 +25,7 @@ export default function ChatThreadPage() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
-  const [pending, setPending] = useState<PreparedImage | null>(null);
+  const [pending, setPending] = useState<PreparedImage[]>([]);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   // ข้อความที่กำลังตอบกลับ (Reply)
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
@@ -107,46 +107,71 @@ export default function ChatThreadPage() {
   }, []);
 
   // แนบรูป: เลือก → ย่อในเครื่อง → ดูตัวอย่าง → ส่ง
-  async function pickImage(file: File) {
+  // เลือกได้หลายรูป (สูงสุด MAX_IMAGES) — PDF ส่งได้ทีละไฟล์
+  async function pickFiles(files: File[]) {
     setError(null);
-    if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
-      if (file.size > MAX_PDF_BYTES) {
+    const isPdf = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
+    if (files.length === 1 && isPdf(files[0])) {
+      if (files[0].size > MAX_PDF_BYTES) {
         setError("ไฟล์ PDF ใหญ่เกิน 3MB — ลองบีบอัดไฟล์ก่อนส่ง");
         return;
       }
-      setPendingFile(file);
+      setPendingFile(files[0]);
       return;
     }
-    try {
-      setPending(await prepareImage(file));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "เปิดรูปไม่สำเร็จ");
+    const images = files.filter((f) => !isPdf(f));
+    const notes: string[] = [];
+    if (images.length < files.length) notes.push("PDF ส่งได้ทีละไฟล์ — แยกส่งอีกครั้ง");
+    if (images.length > MAX_IMAGES) notes.push(`ส่งได้ครั้งละ ${MAX_IMAGES} รูป — เลือกไว้ ${MAX_IMAGES} รูปแรก`);
+    const prepared: PreparedImage[] = [];
+    for (const f of images.slice(0, MAX_IMAGES)) {
+      try {
+        prepared.push(await prepareImage(f));
+      } catch {
+        notes.push(`เปิดรูป ${f.name} ไม่สำเร็จ`);
+      }
     }
+    if (notes.length) setError(notes.join(" · "));
+    if (prepared.length) setPending(prepared);
   }
 
   function cancelImage() {
-    if (pending) URL.revokeObjectURL(pending.previewUrl);
-    setPending(null);
+    pending.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+    setPending([]);
     setError(null);
   }
 
+  function removePending(i: number) {
+    setPending((prev) => {
+      URL.revokeObjectURL(prev[i].previewUrl);
+      return prev.filter((_, j) => j !== i);
+    });
+  }
+
+  // ส่งทีละรูปตามลำดับ — รูปที่ส่งแล้วหายจากรายการ ถ้ารูปไหนพลาด หยุดไว้ให้กดส่งที่เหลือใหม่ได้
   async function sendImage() {
-    if (!pending || sending) return;
+    if (!pending.length || sending) return;
     setSending(true);
     setError(null);
+    let left = [...pending];
     try {
-      const data = await blobToBase64(pending.blob);
-      const d = await api.post<{ ok: true; message: ChatMessage }>(`/chat/conversations/${id}/images`, {
-        data,
-        contentType: pending.contentType,
-        replyTo: replyTo?.id,
-      });
-      setMessages((prev) => [...prev, d.message]);
-      setReplyTo(null);
-      URL.revokeObjectURL(pending.previewUrl);
-      setPending(null);
+      while (left.length) {
+        const img = left[0];
+        const data = await blobToBase64(img.blob);
+        const d = await api.post<{ ok: true; message: ChatMessage }>(`/chat/conversations/${id}/images`, {
+          data,
+          contentType: img.contentType,
+          replyTo: replyTo?.id,
+        });
+        setMessages((prev) => [...prev, d.message]);
+        setReplyTo(null);
+        URL.revokeObjectURL(img.previewUrl);
+        left = left.slice(1);
+        setPending(left);
+      }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "ส่งรูปไม่สำเร็จ");
+      const msg = err instanceof ApiError ? err.message : "ส่งรูปไม่สำเร็จ";
+      setError(left.length > 1 ? `${msg} — เหลืออีก ${left.length} รูป กดส่งอีกครั้งได้` : msg);
     } finally {
       setSending(false);
     }
@@ -445,11 +470,12 @@ export default function ChatThreadPage() {
             ref={fileRef}
             type="file"
             accept="image/*,application/pdf,.pdf"
+            multiple
             className="hidden"
             onChange={(e) => {
-              const f = e.target.files?.[0];
+              const files = Array.from(e.target.files ?? []);
               e.target.value = ""; // เลือกรูปเดิมซ้ำได้
-              if (f) pickImage(f);
+              if (files.length) pickFiles(files);
             }}
           />
           <button
@@ -666,7 +692,7 @@ export default function ChatThreadPage() {
       )}
 
       {/* ดูรูปก่อนส่ง */}
-      {pending && (
+      {pending.length > 0 && (
         <div className="fixed inset-0 z-50 flex flex-col bg-black">
           <div className="flex items-center justify-between p-4 text-white">
             <button onClick={cancelImage} disabled={sending} className="text-sm disabled:opacity-50">
@@ -676,7 +702,27 @@ export default function ChatThreadPage() {
             <span className="w-10" />
           </div>
           <div className="flex min-h-0 flex-1 items-center justify-center p-4">
-            <img src={pending.previewUrl} alt="รูปที่จะส่ง" className="max-h-full max-w-full rounded-xl object-contain" />
+            {pending.length === 1 ? (
+              <img src={pending[0].previewUrl} alt="รูปที่จะส่ง" className="max-h-full max-w-full rounded-xl object-contain" />
+            ) : (
+              <div className="grid max-h-full w-full max-w-md grid-cols-3 gap-2 overflow-y-auto">
+                {pending.map((p, i) => (
+                  <div key={p.previewUrl} className="relative aspect-square">
+                    <img src={p.previewUrl} alt={`รูปที่ ${i + 1}`} className="h-full w-full rounded-lg object-cover" />
+                    {!sending && (
+                      <button
+                        type="button"
+                        onClick={() => removePending(i)}
+                        aria-label={`เอารูปที่ ${i + 1} ออก`}
+                        className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-sm leading-none text-white"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
           {error && <p className="px-6 pb-2 text-center text-sm text-red-300">{error}</p>}
           <div className="p-4 pb-8">
@@ -686,7 +732,11 @@ export default function ChatThreadPage() {
               className="flex w-full items-center justify-center gap-2 rounded-2xl bg-white py-3.5 text-sm font-semibold text-brand-navy disabled:opacity-60"
             >
               <SendIcon className="h-4 w-4" />
-              {sending ? "กำลังส่ง..." : `ส่งรูป (${(pending.blob.size / 1024 / 1024).toFixed(1)} MB)`}
+              {sending
+                ? "กำลังส่ง..."
+                : pending.length === 1
+                  ? `ส่งรูป (${(pending[0].blob.size / 1024 / 1024).toFixed(1)} MB)`
+                  : `ส่ง ${pending.length} รูป`}
             </button>
           </div>
         </div>
@@ -696,11 +746,12 @@ export default function ChatThreadPage() {
 }
 
 const MAX_PDF_BYTES = 3 * 1024 * 1024;
+const MAX_IMAGES = 10;
 
 // ตอบกลับแบบอ้างอิงได้ไหม: LINE ต้องมี quoteToken (ข้อความที่ลูกค้าส่งหลังอัปเดตนี้), Facebook ใช้ id ข้อความได้เลย
 function canQuote(m: ChatMessage, channel?: string) {
   if (m.direction === "system") return false;
-  if (channel === "line") return m.direction === "in" && Boolean(m.meta?.quoteToken);
+  if (channel === "line") return Boolean(m.meta?.quoteToken); // ข้อความเรา: เฉพาะที่ส่งหลัง 7 ธ.ค. 69 (มี quoteToken)
   return Boolean(m.has_external);
 }
 

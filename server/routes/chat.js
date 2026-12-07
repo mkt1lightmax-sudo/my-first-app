@@ -42,6 +42,18 @@ router.use("/reports", reportsRouter);
 // reply token ของ LINE ใช้ได้ไม่นาน — เผื่อเวลาไว้ให้ปลอดภัย
 const REPLY_TOKEN_MAX_AGE_MS = 50 * 1000;
 
+// LINE ส่ง quoteToken ของข้อความที่เราเพิ่งส่งกลับมาด้วย — พักไว้ตาม message id แล้วให้ saveOutgoing เก็บลง meta
+// (ทำให้ "ตอบกลับ" ข้อความของเราเองได้)
+const sentQuoteTokens = new Map();
+function rememberSent(r) {
+  const sent = r?.sentMessages?.[0];
+  if (sent?.id && sent.quoteToken) {
+    sentQuoteTokens.set(String(sent.id), sent.quoteToken);
+    if (sentQuoteTokens.size > 200) sentQuoteTokens.delete(sentQuoteTokens.keys().next().value);
+  }
+  return sent?.id || null;
+}
+
 function getAccount(id) {
   return query("SELECT * FROM chat_accounts WHERE id = $1", [id]).then((r) => r.rows[0]);
 }
@@ -759,6 +771,11 @@ async function loadForSend(req, res) {
 
 // บันทึกข้อความขาออก — Meta จะส่ง echo กลับมาที่ webhook ด้วย ใช้ message id เดียวกันจึงไม่บันทึกซ้ำ
 async function saveOutgoing({ convo, staff, type, text, msgMeta = null, externalId = null }) {
+  const qt = externalId ? sentQuoteTokens.get(String(externalId)) : null;
+  if (qt) {
+    sentQuoteTokens.delete(String(externalId));
+    msgMeta = { ...(msgMeta || {}), quoteToken: qt };
+  }
   const msg = (
     await query(
       `INSERT INTO chat_messages (conversation_id, direction, message_type, text, meta, sent_by_staff_id, external_message_id)
@@ -1087,13 +1104,13 @@ async function sendLine(account, convo, message) {
     await query("UPDATE chat_conversations SET reply_token = NULL WHERE id = $1", [convo.id]);
     try {
       const r = await line.reply(account.line_access_token, convo.reply_token, message);
-      return r?.sentMessages?.[0]?.id || null;
+      return rememberSent(r);
     } catch {
       // token หมดอายุ — ไปส่งแบบ push แทน
     }
   }
   const r = await line.push(account.line_access_token, convo.external_user_id, message);
-  return r?.sentMessages?.[0]?.id || null;
+  return rememberSent(r);
 }
 
 module.exports = router;
