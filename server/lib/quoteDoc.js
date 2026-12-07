@@ -137,19 +137,59 @@ function buildQuote(input, settings, opts = {}) {
     validDays = Math.round(num(q.validDays ?? settings.defaults.validDays, 0, 365));
   } else {
     // เซล: เอาเฉพาะรหัสแพ็กเกจ/อุปกรณ์ แล้วดึงข้อความและราคาจากการตั้งค่าเอง
+    // แก้ใบเดิม: ค่าที่ทีมตั้งไว้ (ส่วนลด VAT โหมดราคา หมายเหตุ วันยืนราคา ราคา/ส่วนลดรายการ) อยู่ต่อ ไม่รีเซ็ต
+    // รายการที่ทีมพิมพ์เอง: เซลแก้ไม่ได้ แต่บันทึกต่อได้ (ต้องเหมือนเดิมทุกช่อง)
+    const oldMain = Array.isArray(keep?.main) ? keep.main : [];
+    const oldOpts = Array.isArray(keep?.opts) ? keep.opts : [];
+    const sameLine = (a, b) =>
+      String(a?.desc || "").trim() === String(b?.desc || "").trim() &&
+      Number(a?.qty) === Number(b?.qty) &&
+      String(a?.unit || "") === String(b?.unit || "") &&
+      Number(a?.price) === Number(b?.price) &&
+      Number(a?.disc || 0) === Number(b?.disc || 0);
+    const keptCustom = (l, olds, used) => {
+      const i = olds.findIndex((o, k) => !used.has(k) && !o.pkgId && !o.catId && sameLine(o, l));
+      if (i < 0) throw new QuoteError("รายการที่พิมพ์เองแก้ได้เฉพาะแอดมิน/ผู้ช่วย");
+      used.add(i);
+      return { ...olds[i] };
+    };
     main = [];
+    const usedMain = new Set();
     for (const l of inMain) {
-      const p = pkgById.get(l?.pkgId);
-      if (!p || !(p.price > 0)) throw new QuoteError("แพ็กเกจที่เลือกไม่มีในการตั้งค่าแล้ว — เลือกใหม่");
-      main.push(packageLine(p, 1));
+      if (!l?.pkgId) {
+        main.push(keptCustom(l, oldMain, usedMain));
+        continue;
+      }
+      const prev = oldMain.find((o) => o.pkgId === l.pkgId);
+      const p = pkgById.get(l.pkgId);
+      if (prev) main.push({ ...prev, qty: 1 });
+      else if (p && p.price > 0) main.push(packageLine(p, 1));
+      else throw new QuoteError("แพ็กเกจที่เลือกไม่มีในการตั้งค่าแล้ว — เลือกใหม่");
     }
-    const pkg = main[0] ? pkgById.get(main[0].pkgId) : null;
+    const pkgLine = main.find((l) => l.pkgId);
+    const pkg = pkgLine ? pkgById.get(pkgLine.pkgId) : null;
     optLines = [];
+    const usedOpt = new Set();
     for (const l of inOpts) {
-      const c = catById.get(l?.catId);
-      if (!c || !catalogFits(c, pkg)) throw new QuoteError("อุปกรณ์เสริมที่เลือกใช้กับแพ็กเกจนี้ไม่ได้");
-      const qty = c.perPanel ? pkg?.panels || 0 : Math.round(num(l?.qty, 1, 1000));
-      optLines.push({ desc: c.name, qty, unit: c.unit, price: c.price, disc: 0, inc: Number(l?.inc) === 0 ? 0 : 1, lock: 1, catId: c.id });
+      const inc = Number(l?.inc) === 0 ? 0 : 1;
+      if (!l?.catId) {
+        optLines.push({ ...keptCustom(l, oldOpts, usedOpt), inc });
+        continue;
+      }
+      const prev = oldOpts.find((o) => o.catId === l.catId);
+      const c = catById.get(l.catId);
+      if (!prev && (!c || !catalogFits(c, pkg))) throw new QuoteError("อุปกรณ์เสริมที่เลือกใช้กับแพ็กเกจนี้ไม่ได้");
+      if (prev && c && !catalogFits(c, pkg)) throw new QuoteError("อุปกรณ์เสริมที่เลือกใช้กับแพ็กเกจนี้ไม่ได้");
+      const base = prev ? { ...prev } : { desc: c.name, unit: c.unit, price: c.price, disc: 0, lock: 1, catId: c.id };
+      const qty = c?.perPanel ? pkg?.panels || 0 : Math.round(num(l?.qty, 1, 1000));
+      optLines.push({ ...base, qty, inc });
+    }
+    if (keep) {
+      billDisc = Number(keep.billDisc) || 0;
+      vat = Number.isFinite(Number(keep.vat)) ? Number(keep.vat) : vat;
+      priceMode = keep.priceMode === "inc" ? "inc" : "ex";
+      if (Array.isArray(keep.notes)) notes = keep.notes;
+      if (Number.isFinite(Number(keep.validDays))) validDays = Number(keep.validDays);
     }
   }
   if (!main.length) throw new QuoteError("กรุณาเลือกแพ็กเกจอย่างน้อย 1 รายการ");
@@ -176,7 +216,8 @@ function buildQuote(input, settings, opts = {}) {
     bank: keep?.bank || settings.bank,
   };
   doc.totals = computeTotals(doc);
-  // ลายเซ็นเดิมอยู่ต่อเฉพาะเมื่อเนื้อหาที่เซ็นรับรองไว้ไม่เปลี่ยน (ชื่อลูกค้า รายการ ราคา ส่วนลด VAT วิธีชำระ หมายเหตุ)
+  if (doc.totals.net < 0) throw new QuoteError("ส่วนลดเกินยอดรวม — ยอดติดลบไม่ได้");
+  // ลายเซ็นเดิมอยู่ต่อเฉพาะเมื่อเนื้อหาที่เซ็นรับรองไว้ไม่เปลี่ยน (ชื่อ/ที่อยู่ลูกค้า วันที่ออก วันยืนราคา รายการ ราคา ส่วนลด VAT วิธีชำระ หมายเหตุ)
   const h = sigHash(doc);
   const sig = {};
   for (const role of ["issuer", "approver"]) {
@@ -193,6 +234,9 @@ function sigHash(q) {
     (rows || []).map((l) => [l.desc || "", Number(l.qty) || 0, l.unit || "", Number(l.price) || 0, Number(l.disc) || 0, Number(l.inc) ? 1 : 0]);
   const payload = [
     q.customer?.name || "",
+    q.customer?.address || "",
+    q.issueDate || "",
+    Number(q.validDays) || 0,
     pick(q.main),
     pick(q.opts),
     Number(q.billDisc) || 0,

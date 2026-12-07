@@ -252,6 +252,7 @@ export default function QuoteFormPage() {
     if (q.customer.taxId && !formatTaxId(q.customer.taxId)) return setError("เลขผู้เสียภาษีต้องมี 13 หลัก");
     if (isNewCustomer && !match && !q.customer.address.trim()) return setError("ลูกค้าใหม่ — กรุณาใส่ที่อยู่ (ใช้สร้างข้อมูลลูกค้า)");
     if (!q.main.length) return setError("กรุณาเลือกแพ็กเกจ");
+    if (totals && totals.net < 0) return setError("ส่วนลดเกินยอดรวม — ยอดติดลบไม่ได้");
     setSaving(true);
     setError("");
     try {
@@ -288,7 +289,7 @@ export default function QuoteFormPage() {
       </div>
       {id && (q.sig?.issuer || q.sig?.approver) && (
         <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">
-          ใบนี้ลงนามแล้ว — ถ้าแก้ชื่อลูกค้า รายการ ราคา ส่วนลด VAT วิธีชำระ หรือหมายเหตุ ลายเซ็นจะถูกยกเลิก ต้องเซ็นใหม่
+          ใบนี้ลงนามแล้ว — ถ้าแก้ชื่อหรือที่อยู่ลูกค้า วันที่ออก วันยืนราคา รายการ ราคา ส่วนลด VAT วิธีชำระ หรือหมายเหตุ ลายเซ็นจะถูกยกเลิก ต้องเซ็นใหม่
         </p>
       )}
 
@@ -442,7 +443,7 @@ export default function QuoteFormPage() {
       </section>
 
       {/* อุปกรณ์เสริม */}
-      {fitCatalog.length > 0 && (
+      {(fitCatalog.length > 0 || full || q.opts.some((l) => !l.catId)) && (
         <section className={card}>
           <h2 className="mb-3 font-semibold text-gray-800">อุปกรณ์เสริม</h2>
           <div className="space-y-2">
@@ -498,6 +499,32 @@ export default function QuoteFormPage() {
               );
             })}
           </div>
+          {q.opts.some((l) => !l.catId) && (
+            <div className="mt-3 space-y-2">
+              <p className="text-xs font-semibold text-gray-500">รายการที่พิมพ์เอง{full ? "" : " (แก้ได้เฉพาะแอดมิน/ผู้ช่วย)"}</p>
+              {q.opts.map((l, i) =>
+                l.catId ? null : (
+                  <LineEditor
+                    key={i}
+                    line={l}
+                    full={full}
+                    withInc
+                    onChange={(nl) => update((d) => void (d.opts[i] = nl))}
+                    onRemove={full ? () => update((d) => void d.opts.splice(i, 1)) : undefined}
+                  />
+                )
+              )}
+            </div>
+          )}
+          {full && (
+            <button
+              type="button"
+              onClick={() => update((d) => void d.opts.push({ desc: "", qty: 1, unit: "ชุด", price: 0, disc: 0, inc: 0 }))}
+              className="mt-3 text-sm font-medium text-brand-navy hover:underline"
+            >
+              + เพิ่มรายการเสริมเอง
+            </button>
+          )}
           <p className="mt-2 text-xs text-gray-400">ไม่ติ๊ก "รวมในยอด" = แสดงเป็นตัวเลือกในใบ แต่ไม่นับรวมยอด</p>
         </section>
       )}
@@ -618,14 +645,14 @@ export default function QuoteFormPage() {
 }
 
 // บรรทัดรายการ — เซลเห็นอย่างเดียว, คนแก้ราคาได้แก้ทุกช่อง
-function LineEditor({ line, full, onChange, onRemove }: { line: Line; full: boolean; onChange: (l: Line) => void; onRemove?: () => void }) {
+function LineEditor({ line, full, withInc, onChange, onRemove }: { line: Line; full: boolean; withInc?: boolean; onChange: (l: Line) => void; onRemove?: () => void }) {
   const [title, ...rest] = line.desc.split("\n");
   if (!full)
     return (
       <div className="rounded-xl bg-gray-50 p-3 text-sm">
         <div className="flex justify-between gap-3">
           <span className="font-medium text-gray-800">{title}</span>
-          <span className="shrink-0 font-semibold text-brand-navy">฿{bahtShort(lineAmount(line))}</span>
+          <span className="shrink-0 font-semibold text-brand-navy">{withInc && !line.inc ? "ไม่รวมในยอด" : `฿${bahtShort(lineAmount(line))}`}</span>
         </div>
         {rest.length > 0 && <p className="mt-1 whitespace-pre-line text-xs text-gray-500">{rest.join("\n")}</p>}
       </div>
@@ -654,6 +681,12 @@ function LineEditor({ line, full, onChange, onRemove }: { line: Line; full: bool
           ส่วนลด
           <input type="number" min={0} className="w-24 rounded-lg border border-gray-200 px-2 py-1" value={line.disc} onChange={(e) => set({ disc: Math.max(0, Number(e.target.value) || 0) })} />
         </label>
+        {withInc && (
+          <label className="flex items-center gap-1 text-gray-600">
+            <input type="checkbox" className="accent-brand-navy" checked={line.inc === 1} onChange={(e) => set({ inc: e.target.checked ? 1 : 0 })} />
+            รวมในยอด
+          </label>
+        )}
         <span className="ml-auto font-semibold text-brand-navy">฿{bahtShort(lineAmount(line))}</span>
         {onRemove && (
           <button type="button" onClick={onRemove} className="text-xs text-red-600 hover:underline">
