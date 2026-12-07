@@ -4,7 +4,6 @@ import { useAuth } from "../../context/AuthContext";
 import { can, isOwner } from "../../lib/permissions";
 import { api } from "../../lib/api";
 import { SearchIcon } from "../../components/icons";
-import CustomerPicker from "./CustomerPicker";
 import { baht, QUOTE_STATUSES, QUOTE_STATUS_LABELS, QUOTE_STATUS_STYLES, thaiDate, type QuoteRow, type QuoteStatus } from "../../lib/quotes";
 
 // รายการใบเสนอราคา — สถิติ ค้นหา กรองสถานะ ส่งออก CSV (เห็นตามสิทธิ์: เซลเห็นของตัวเอง ฯลฯ)
@@ -16,7 +15,6 @@ export default function QuoteListPage() {
   const [rows, setRows] = useState<QuoteRow[] | null>(null);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<QuoteStatus | "all">("all");
-  const [picking, setPicking] = useState(false);
   const canCreate = can(staff, "quotes.create");
 
   useEffect(() => {
@@ -84,9 +82,9 @@ export default function QuoteListPage() {
             ⬇ CSV
           </button>
           {canCreate && (
-            <button onClick={() => setPicking(true)} className="rounded-lg bg-brand-navy px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90">
+            <Link to="/quotes/new" className="rounded-lg bg-brand-navy px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90">
               + สร้าง
-            </button>
+            </Link>
           )}
         </div>
       </div>
@@ -135,10 +133,10 @@ export default function QuoteListPage() {
         ) : rows.length === 0 && canCreate ? (
           <div className="px-4 py-10 text-center">
             <p className="font-medium text-gray-800">ยังไม่มีใบเสนอราคา</p>
-            <p className="mt-1 text-sm text-gray-500">เริ่มจากเลือกลูกค้า แล้วเลือกแพ็กเกจ ระบบคิดราคาให้</p>
-            <button onClick={() => setPicking(true)} className="mt-4 rounded-xl bg-brand-navy px-5 py-2.5 text-sm font-semibold text-white hover:opacity-90">
+            <p className="mt-1 text-sm text-gray-500">กรอกข้อมูลลูกค้า เลือกแพ็กเกจ ระบบคิดราคาและเพิ่มลูกค้าให้อัตโนมัติ</p>
+            <Link to="/quotes/new" className="mt-4 inline-block rounded-xl bg-brand-navy px-5 py-2.5 text-sm font-semibold text-white hover:opacity-90">
               + สร้างใบเสนอราคา
-            </button>
+            </Link>
           </div>
         ) : list.length === 0 ? (
           <p className="p-4 text-sm text-gray-400">
@@ -165,7 +163,6 @@ export default function QuoteListPage() {
         )}
       </div>
       {rows && rows.length >= 500 && <p className="text-center text-xs text-gray-400">แสดง 500 ใบล่าสุด</p>}
-      {picking && <CustomerPicker onClose={() => setPicking(false)} />}
     </div>
   );
 }

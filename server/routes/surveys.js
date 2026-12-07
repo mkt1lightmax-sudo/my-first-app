@@ -4,6 +4,7 @@ const { calculateSolarRecommendation } = require("../lib/solarCalculator");
 const location = require("../lib/location");
 const { requireAuth } = require("../middleware/auth");
 const { can, requirePermission } = require("../lib/permissions");
+const { nextCustomerCode } = require("../lib/customerCode");
 
 const router = express.Router();
 
@@ -116,19 +117,6 @@ async function logHistory(surveyId, staffId, action, changes = null) {
 }
 
 const TRASH_DAYS = 30;
-
-// รหัสลูกค้าถัดไปของเดือนนี้: LM-ปีพ.ศ.2หลัก+เดือน-ลำดับ เช่น LM-6911-004
-async function nextCustomerCode() {
-  const now = new Date();
-  const y = Number(now.toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok", year: "numeric" })) + 543;
-  const m = now.toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok", month: "2-digit" });
-  const prefix = `LM-${String(y).slice(-2)}${m}`;
-  const r = await query(
-    "SELECT COALESCE(MAX(split_part(customer_code, '-', 3)::int), 0) AS n FROM surveys WHERE customer_code LIKE $1",
-    [`${prefix}-%`]
-  );
-  return `${prefix}-${String(r.rows[0].n + 1).padStart(3, "0")}`;
-}
 
 // ฟอร์มจริงถาม "มีร่มเงาไหม" แบบ 3 ตัวเลือก (none/yes/unsure) แต่เครื่องคำนวณต้องการระดับความเข้ม 4 ระดับ
 // ถ้าเลือก "มี" ใช้ระดับที่กรอกเพิ่ม (shading_level), ถ้า "ไม่แน่ใจ" ใช้ moderate แบบระมัดระวังไว้ก่อน

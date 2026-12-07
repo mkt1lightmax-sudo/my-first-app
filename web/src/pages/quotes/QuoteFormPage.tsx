@@ -35,6 +35,7 @@ const chip = (on: boolean) =>
   }`;
 const card = "rounded-2xl border border-gray-100 bg-white p-4 shadow-sm";
 
+type Match = { id: number; customer_code: string | null; customer_name: string | null; customer_phone: string | null; customer_address: string | null };
 type Survey = { id: number; customer_name: string | null; customer_phone: string | null; customer_address: string | null; sales_name: string | null };
 
 function emptyQuote(s: QuoteSettings, branchCode: string | null): QuoteData {
@@ -78,6 +79,10 @@ export default function QuoteFormPage() {
   const [phase, setPhase] = useState<1 | 3 | null>(null);
   const [brand, setBrand] = useState<string | null>(null);
   const [notesText, setNotesText] = useState("");
+  // ใบใหม่ที่ยังไม่ได้เลือกลูกค้า: เช็กเบอร์ว่ามีลูกค้าในระบบแล้วไหม (กันลูกค้าซ้ำ)
+  const [match, setMatch] = useState<Match | null>(null);
+  const [linkedByMatch, setLinkedByMatch] = useState(false);
+  const isNewCustomer = !id && !surveyId;
 
   useEffect(() => {
     (async () => {
@@ -202,6 +207,35 @@ export default function QuoteFormPage() {
 
   // ---- อุปกรณ์เสริม ----
   const fitCatalog = settings.catalog.filter((c) => catalogFits(c, selectedPkg));
+  const phoneDigits = q ? (formatThaiPhone(q.customer.phone) || "").replace(/\D/g, "") : "";
+  useEffect(() => {
+    if (id || (surveyId && !linkedByMatch)) return;
+    if (linkedByMatch) {
+      // เปลี่ยนเบอร์หลังกด "ใช้คนนี้" → ยกเลิกการผูก ให้เช็กใหม่
+      setSurveyId(null);
+      setLinkedByMatch(false);
+    }
+    setMatch(null);
+    if (!phoneDigits) return;
+    const t = setTimeout(() => {
+      api
+        .get<{ customers: Match[] }>(`/quotes/customers?q=${phoneDigits}`)
+        .then((r) => setMatch(r.customers.find((x) => parsePhones(x.customer_phone).some((p) => p.number === phoneDigits)) ?? null))
+        .catch(() => {});
+    }, 300);
+    return () => clearTimeout(t);
+  }, [phoneDigits]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function applyMatch(m: Match) {
+    update((d) => {
+      d.customer.name = m.customer_name || d.customer.name;
+      if (m.customer_address) d.customer.address = m.customer_address;
+    });
+    setSurveyId(m.id);
+    setLinkedByMatch(true);
+    setMatch(null);
+  }
+
   function toggleCat(catId: string, on: boolean) {
     const c = settings!.catalog.find((x) => x.id === catId)!;
     update((d) => {
@@ -215,6 +249,7 @@ export default function QuoteFormPage() {
     if (!q.customer.name.trim()) return setError("กรุณาใส่ชื่อลูกค้า");
     if (!formatThaiPhone(q.customer.phone)) return setError("เบอร์โทรไม่ถูกต้อง (เบอร์ไทย 9-10 หลัก ขึ้นต้นด้วย 0)");
     if (q.customer.taxId && !formatTaxId(q.customer.taxId)) return setError("เลขผู้เสียภาษีต้องมี 13 หลัก");
+    if (isNewCustomer && !match && !q.customer.address.trim()) return setError("ลูกค้าใหม่ — กรุณาใส่ที่อยู่ (ใช้สร้างข้อมูลลูกค้า)");
     if (!q.main.length) return setError("กรุณาเลือกแพ็กเกจ");
     setSaving(true);
     setError("");
@@ -279,9 +314,24 @@ export default function QuoteFormPage() {
             />
             {phoneBad && <span className="mt-1 block text-xs text-amber-600">เบอร์ไทย 9-10 หลัก ขึ้นต้นด้วย 0</span>}
           </label>
+          {match && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900 sm:col-span-2">
+              <span>
+                เบอร์นี้มีลูกค้าแล้ว: <b>{match.customer_name || "(ไม่มีชื่อ)"}</b>
+                {match.customer_code ? ` · ${match.customer_code}` : ""} — ใบนี้จะผูกกับลูกค้าคนนี้
+              </span>
+              <button type="button" onClick={() => applyMatch(match)} className="rounded-lg bg-amber-600 px-3 py-1 font-semibold text-white">
+                ใช้ข้อมูลคนนี้
+              </button>
+            </div>
+          )}
+          {linkedByMatch && (
+            <p className="text-xs text-green-700 sm:col-span-2">✓ ผูกกับลูกค้าในระบบแล้ว</p>
+          )}
           <label className="block text-sm sm:col-span-2">
-            <span className="mb-1 block text-gray-600">ที่อยู่</span>
+            <span className="mb-1 block text-gray-600">ที่อยู่{isNewCustomer && !match ? " *" : ""}</span>
             <textarea className={input} rows={2} value={c.address} maxLength={500} onChange={(e) => update((d) => void (d.customer.address = e.target.value))} />
+            {isNewCustomer && !match && <span className="mt-1 block text-xs text-gray-400">ลูกค้าใหม่ — ระบบจะเพิ่มเข้ารายชื่อลูกค้าให้อัตโนมัติเมื่อบันทึก</span>}
           </label>
           <label className="block text-sm">
             <span className="mb-1 block text-gray-600">อีเมล</span>

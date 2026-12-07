@@ -604,6 +604,7 @@ const HISTORY_ACTION_LABELS: Record<HistoryRow["action"], string> = {
 
 // ชื่อช่องที่อ่านง่าย (ช่องที่ไม่มีในนี้แสดงชื่อเดิม)
 const FIELD_LABELS: Record<string, string> = {
+  source: "สร้างจาก",
   customer_name: "ชื่อลูกค้า",
   customer_phone: "เบอร์โทร",
   customer_address: "ที่อยู่",

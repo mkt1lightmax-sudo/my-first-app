@@ -6,6 +6,7 @@ const { requireAuth } = require("../middleware/auth");
 const { can, requireOwner } = require("../lib/permissions");
 const quoteSettings = require("../lib/quoteSettings");
 const { buildQuote, QuoteError, sigHash, bangkokToday } = require("../lib/quoteDoc");
+const { nextCustomerCode } = require("../lib/customerCode");
 
 const router = express.Router();
 
@@ -94,6 +95,39 @@ async function markCustomerQuoted(surveyId, staffId) {
       staffId,
       JSON.stringify({ status: { from: "before_quote", to: "quoted" } }),
     ]);
+  }
+}
+
+// ใบใหม่ที่ไม่ได้เลือกลูกค้า → หาลูกค้าจากเบอร์ก่อน (กันซ้ำ) ถ้าไม่เจอสร้างลูกค้าใหม่จากข้อมูลในใบ
+async function findCustomerByPhone(phone) {
+  const digits = String(phone || "").replace(/\D/g, "");
+  if (digits.length < 9) return null;
+  const r = await query(
+    `SELECT id FROM surveys WHERE deleted_at IS NULL AND regexp_replace(COALESCE(customer_phone,''), '\\D', '', 'g') LIKE $1
+     ORDER BY updated_at DESC NULLS LAST, id DESC LIMIT 1`,
+    [`%${digits}%`]
+  );
+  return r.rows[0]?.id ?? null;
+}
+
+async function createCustomerFromQuote(customer, staff, docNo) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const r = await query(
+        `INSERT INTO surveys (created_by, customer_name, customer_phone, customer_address, sales_staff_id, customer_code)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+        [staff.id, customer.name, customer.phone, customer.address, staff.role === "sales" ? staff.id : null, await nextCustomerCode()]
+      );
+      const id = r.rows[0].id;
+      await query("INSERT INTO survey_history (survey_id, staff_id, action, changes) VALUES ($1, $2, 'create', $3)", [
+        id,
+        staff.id,
+        JSON.stringify({ source: { from: null, to: `ใบเสนอราคา ${docNo}` } }),
+      ]);
+      return id;
+    } catch (err) {
+      if (err.code !== "23505" || attempt >= 4) throw err;
+    }
   }
 }
 
@@ -229,7 +263,7 @@ router.get("/customers", requireAuth, async (req, res) => {
     where += ")";
   }
   const r = await query(
-    `SELECT s.id, s.customer_name, s.customer_phone, s.status,
+    `SELECT s.id, s.customer_code, s.customer_name, s.customer_phone, s.customer_address, s.status,
             (s.created_by = ANY($1) OR s.sales_staff_id = ANY($1)
               OR EXISTS (SELECT 1 FROM appointments a WHERE a.survey_id = s.id AND a.assigned_staff_id = ANY($1))) AS mine,
             (SELECT COUNT(*)::int FROM quotes q WHERE q.survey_id = s.id) AS quotes
@@ -260,12 +294,20 @@ router.post("/", requireAuth, async (req, res) => {
     const { settings } = await quoteSettings.load();
     const branchCode = await branchRule(req.staff);
     const doc = buildQuote(req.body?.quote, settings, { full: can(req.staff, "quotes.editPrice"), branchCode });
+    if (!surveyId) {
+      surveyId = await findCustomerByPhone(doc.customer.phone);
+      if (!surveyId && !doc.customer.address) throw new QuoteError("ลูกค้าใหม่ — กรุณาใส่ที่อยู่ (ใช้สร้างข้อมูลลูกค้า)");
+    }
     const docNo = await nextDocNo(doc.branch.code, doc.issueDate);
     const r = await query(
       `INSERT INTO quotes (doc_no, branch_code, issue_date, survey_id, customer_name, total, payable, data, created_by, updated_by)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) RETURNING id`,
       [docNo, doc.branch.code, doc.issueDate, surveyId, doc.customer.name, doc.totals.total, doc.totals.payable, JSON.stringify(doc), req.staff.id]
     );
+    if (!surveyId) {
+      surveyId = await createCustomerFromQuote(doc.customer, req.staff, docNo);
+      await query("UPDATE quotes SET survey_id = $2 WHERE id = $1", [r.rows[0].id, surveyId]);
+    }
     await markCustomerQuoted(surveyId, req.staff.id);
     const row = (await query(`${SELECT} WHERE q.id = $1`, [r.rows[0].id])).rows[0];
     res.status(201).json({ ok: true, quote: toJson(row, req.staff) });
