@@ -151,6 +151,25 @@ export default function QuoteFormPage() {
   const totals = useMemo(() => (q ? computeTotals(q) : null), [q]);
 
   if (!can(staff, "quotes.create")) return <Navigate to="/" replace />;
+  const phoneDigits = q ? (formatThaiPhone(q.customer.phone) || "").replace(/\D/g, "") : "";
+  useEffect(() => {
+    if (id || (surveyId && !linkedByMatch)) return;
+    if (linkedByMatch) {
+      // เปลี่ยนเบอร์หลังกด "ใช้คนนี้" → ยกเลิกการผูก ให้เช็กใหม่
+      setSurveyId(null);
+      setLinkedByMatch(false);
+    }
+    setMatch(null);
+    if (!phoneDigits) return;
+    const t = setTimeout(() => {
+      api
+        .get<{ customers: Match[] }>(`/quotes/customers?q=${phoneDigits}`)
+        .then((r) => setMatch(r.customers.find((x) => parsePhones(x.customer_phone).some((p) => p.number === phoneDigits)) ?? null))
+        .catch(() => {});
+    }, 300);
+    return () => clearTimeout(t);
+  }, [phoneDigits]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (loadError)
     return (
       <div className="space-y-3">
@@ -207,24 +226,6 @@ export default function QuoteFormPage() {
 
   // ---- อุปกรณ์เสริม ----
   const fitCatalog = settings.catalog.filter((c) => catalogFits(c, selectedPkg));
-  const phoneDigits = q ? (formatThaiPhone(q.customer.phone) || "").replace(/\D/g, "") : "";
-  useEffect(() => {
-    if (id || (surveyId && !linkedByMatch)) return;
-    if (linkedByMatch) {
-      // เปลี่ยนเบอร์หลังกด "ใช้คนนี้" → ยกเลิกการผูก ให้เช็กใหม่
-      setSurveyId(null);
-      setLinkedByMatch(false);
-    }
-    setMatch(null);
-    if (!phoneDigits) return;
-    const t = setTimeout(() => {
-      api
-        .get<{ customers: Match[] }>(`/quotes/customers?q=${phoneDigits}`)
-        .then((r) => setMatch(r.customers.find((x) => parsePhones(x.customer_phone).some((p) => p.number === phoneDigits)) ?? null))
-        .catch(() => {});
-    }, 300);
-    return () => clearTimeout(t);
-  }, [phoneDigits]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function applyMatch(m: Match) {
     update((d) => {
