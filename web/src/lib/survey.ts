@@ -152,9 +152,9 @@ export const CUSTOMER_STATUS_LABELS: Record<CustomerStatus, string> = {
   lost: "ไม่สนใจ",
 };
 export const CUSTOMER_STATUS_STYLES: Record<CustomerStatus, string> = {
-  new: "bg-gray-100 text-gray-600",
-  survey_booked: "bg-[#EEF2F7] text-[#4A5F7A]",
-  quoted: "bg-[#F7F1E6] text-[#7A6440]",
-  won: "bg-[#EDF4EF] text-[#4C6B57]",
-  lost: "bg-gray-100 text-gray-400 line-through",
+  new: "bg-[#DCE4EF] text-[#2F4560] font-medium",
+  survey_booked: "bg-[#E6DFF0] text-[#4E3A6E] font-medium",
+  quoted: "bg-[#EFE2C8] text-[#5E4A26] font-medium",
+  won: "bg-[#D6E8DC] text-[#2F5640] font-medium",
+  lost: "bg-gray-200 text-gray-400 line-through",
 };
