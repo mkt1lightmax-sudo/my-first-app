@@ -3,7 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-do
 import Logo from "./Logo";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../lib/api";
-import { HomeIcon, UsersIcon, BriefcaseIcon, CalendarIcon, BellIcon, ChatIcon, UserIcon, UserPlusIcon, LogoutIcon, CalculatorIcon } from "./icons";
+import { HomeIcon, UsersIcon, BriefcaseIcon, CalendarIcon, BellIcon, ChatIcon, UserIcon, UserPlusIcon, LogoutIcon, CalculatorIcon, DocumentIcon } from "./icons";
 import { staffRoleLabel } from "../lib/staff";
 import { formatNotificationTime, type Notification } from "../lib/notifications";
 import { can, isOwner } from "../lib/permissions";
@@ -17,11 +17,13 @@ const allTabs = [
   { to: "/appointments", label: "งาน", icon: BriefcaseIcon, end: false },
   { to: "/chat", label: "แชท", icon: ChatIcon, end: false },
   { to: "/calendar", label: "ปฏิทิน", icon: CalendarIcon, end: false },
+  // แถบล่างมือถือเต็มแล้ว — แสดงเฉพาะเมนูข้างบนคอม (มือถือเข้าทางเมนูหน้าแรก)
+  { to: "/quotes", label: "ใบเสนอราคา", icon: DocumentIcon, end: false, desktopOnly: true },
 ];
 
 export default function Layout() {
   const { staff, logout } = useAuth();
-  const tabs = allTabs.filter((t) => t.to !== "/chat" || can(staff, "chat.view"));
+  const tabs = allTabs.filter((t) => (t.to !== "/chat" || can(staff, "chat.view")) && (t.to !== "/quotes" || can(staff, "quotes.view")));
   const chatUnread = useChatUnread(can(staff, "chat.view"));
   const newVersion = useNewVersion();
   const navigate = useNavigate();
@@ -213,7 +215,7 @@ export default function Layout() {
             to={tab.to}
             end={tab.end}
             className={({ isActive }) =>
-              `flex flex-1 flex-col items-center gap-1 py-2.5 text-xs md:flex-none md:flex-row md:gap-3 md:rounded-xl md:px-3 md:py-2.5 md:text-base ${
+              `${"desktopOnly" in tab ? "hidden md:flex" : "flex"} flex-1 flex-col items-center gap-1 py-2.5 text-xs md:flex-none md:flex-row md:gap-3 md:rounded-xl md:px-3 md:py-2.5 md:text-base ${
                 isActive ? "text-brand-navy md:bg-brand-navy/5" : "text-gray-400 md:text-gray-600 md:hover:bg-gray-100"
               }`
             }

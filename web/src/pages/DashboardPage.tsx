@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { can } from "../lib/permissions";
 import { api } from "../lib/api";
-import { ClipboardIcon, CalculatorIcon, CalendarClockIcon, CalendarIcon, ChevronRightIcon } from "../components/icons";
+import { ClipboardIcon, CalculatorIcon, CalendarClockIcon, CalendarIcon, ChevronRightIcon, DocumentIcon } from "../components/icons";
 import { APPOINTMENT_TYPE_LABELS, APPOINTMENT_TYPE_STYLES, formatJobRange, isOverdue, jobPeople, surveyFeeBadge, type Appointment } from "../lib/appointments";
 
 const actionCards = [
@@ -20,6 +20,14 @@ const actionCards = [
     subtitle: "ขนาดระบบ ราคา และภาพนำเสนอ",
     icon: CalculatorIcon,
     tone: "red" as const,
+  },
+  {
+    to: "/quotes",
+    permission: "quotes.view" as const,
+    label: "ใบเสนอราคา",
+    subtitle: "รายการใบเสนอราคา",
+    icon: DocumentIcon,
+    tone: "navy" as const,
   },
   {
     to: "/appointments/new",
@@ -110,8 +118,8 @@ export default function DashboardPage() {
         ))}
       </div>
 
-      {/* เมนูแถวเดียว 4 ปุ่ม (สีเดิม) */}
-      <div className={`mt-4 grid gap-2 ${menu.length === 3 ? "grid-cols-3" : "grid-cols-4"}`}>
+      {/* เมนูแถวเดียว (สีเดิม) */}
+      <div className={`mt-4 grid gap-2 ${menu.length >= 5 ? "grid-cols-5" : menu.length === 3 ? "grid-cols-3" : "grid-cols-4"}`}>
         {menu.map((card) => {
           const tone = toneClasses[card.tone];
           return (

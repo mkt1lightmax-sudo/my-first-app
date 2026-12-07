@@ -116,6 +116,7 @@ function toJson(row, staff) {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...(row.data ? { data: row.data } : {}),
+    ...(row.project !== undefined ? { project: row.project || "", phone: row.phone || "", sales: row.sales || "" } : {}),
     canEdit: staff ? canEditQuote(staff, row) : false,
   };
 }
@@ -144,7 +145,8 @@ router.get("/", requireAuth, async (req, res) => {
   }
   const r = await query(
     `SELECT q.id, q.doc_no, q.status, q.survey_id, q.branch_code, q.issue_date::text AS issue_date, q.customer_name, q.total, q.payable,
-            q.deposit_amount, q.deposit_date::text AS deposit_date, q.created_by, q.created_at, q.updated_at, cb.name AS created_by_name, NULL AS updated_by_name
+            q.deposit_amount, q.deposit_date::text AS deposit_date, q.created_by, q.created_at, q.updated_at, cb.name AS created_by_name, NULL AS updated_by_name,
+            q.data->'customer'->>'project' AS project, q.data->'customer'->>'phone' AS phone, q.data->'customer'->>'sales' AS sales
      FROM quotes q LEFT JOIN staff cb ON cb.id = q.created_by
      WHERE ${where.join(" AND ")} ORDER BY q.issue_date DESC, q.id DESC LIMIT 500`,
     params

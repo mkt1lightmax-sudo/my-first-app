@@ -22,6 +22,7 @@ import SurveyTrashPage from './pages/surveys/SurveyTrashPage'
 import QuoteSettingsPage from './pages/quotes/QuoteSettingsPage'
 import QuoteFormPage from './pages/quotes/QuoteFormPage'
 import QuoteViewPage from './pages/quotes/QuoteViewPage'
+import QuoteListPage from './pages/quotes/QuoteListPage'
 
 function App() {
   return (
@@ -48,6 +49,7 @@ function App() {
               <Route path="/staff/new" element={<StaffFormPage />} />
               <Route path="/chat/accounts" element={<ChatAccountsPage />} />
               <Route path="/quotes/settings" element={<QuoteSettingsPage />} />
+              <Route path="/quotes" element={<RequirePermission permission="quotes.view"><QuoteListPage /></RequirePermission>} />
               <Route path="/quotes/new" element={<RequirePermission permission="quotes.create"><QuoteFormPage /></RequirePermission>} />
               <Route path="/quotes/:id" element={<RequirePermission permission="quotes.view"><QuoteViewPage /></RequirePermission>} />
               <Route path="/quotes/:id/edit" element={<RequirePermission permission="quotes.create"><QuoteFormPage /></RequirePermission>} />
