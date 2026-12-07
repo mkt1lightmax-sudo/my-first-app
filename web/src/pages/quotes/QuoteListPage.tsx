@@ -4,6 +4,7 @@ import { useAuth } from "../../context/AuthContext";
 import { can, isOwner } from "../../lib/permissions";
 import { api } from "../../lib/api";
 import { SearchIcon } from "../../components/icons";
+import CustomerPicker from "./CustomerPicker";
 import { baht, QUOTE_STATUSES, QUOTE_STATUS_LABELS, QUOTE_STATUS_STYLES, thaiDate, type QuoteRow, type QuoteStatus } from "../../lib/quotes";
 
 // รายการใบเสนอราคา — สถิติ ค้นหา กรองสถานะ ส่งออก CSV (เห็นตามสิทธิ์: เซลเห็นของตัวเอง ฯลฯ)
@@ -15,6 +16,8 @@ export default function QuoteListPage() {
   const [rows, setRows] = useState<QuoteRow[] | null>(null);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<QuoteStatus | "all">("all");
+  const [picking, setPicking] = useState(false);
+  const canCreate = can(staff, "quotes.create");
 
   useEffect(() => {
     api
@@ -80,6 +83,11 @@ export default function QuoteListPage() {
           <button onClick={exportCsv} disabled={!list.length} className="rounded-lg border bg-white px-3 py-1.5 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50">
             ⬇ CSV
           </button>
+          {canCreate && (
+            <button onClick={() => setPicking(true)} className="rounded-lg bg-brand-navy px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90">
+              + สร้าง
+            </button>
+          )}
         </div>
       </div>
 
@@ -124,9 +132,17 @@ export default function QuoteListPage() {
       <div className="overflow-hidden rounded-2xl bg-white shadow-sm">
         {rows === null ? (
           <p className="p-4 text-sm text-gray-400">กำลังโหลด...</p>
+        ) : rows.length === 0 && canCreate ? (
+          <div className="px-4 py-10 text-center">
+            <p className="font-medium text-gray-800">ยังไม่มีใบเสนอราคา</p>
+            <p className="mt-1 text-sm text-gray-500">เริ่มจากเลือกลูกค้า แล้วเลือกแพ็กเกจ ระบบคิดราคาให้</p>
+            <button onClick={() => setPicking(true)} className="mt-4 rounded-xl bg-brand-navy px-5 py-2.5 text-sm font-semibold text-white hover:opacity-90">
+              + สร้างใบเสนอราคา
+            </button>
+          </div>
         ) : list.length === 0 ? (
           <p className="p-4 text-sm text-gray-400">
-            {rows.length ? "ไม่พบใบที่ตรงกับที่ค้นหา" : can(staff, "quotes.create") ? "ยังไม่มีใบเสนอราคา — สร้างได้จากหน้าลูกค้า" : "ยังไม่มีใบเสนอราคาที่คุณดูได้"}
+            {rows.length ? "ไม่พบใบที่ตรงกับที่ค้นหา" : "ยังไม่มีใบเสนอราคาที่คุณดูได้"}
           </p>
         ) : (
           <div className="divide-y divide-gray-100">
@@ -149,6 +165,7 @@ export default function QuoteListPage() {
         )}
       </div>
       {rows && rows.length >= 500 && <p className="text-center text-xs text-gray-400">แสดง 500 ใบล่าสุด</p>}
+      {picking && <CustomerPicker onClose={() => setPicking(false)} />}
     </div>
   );
 }

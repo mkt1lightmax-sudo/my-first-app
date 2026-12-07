@@ -212,6 +212,34 @@ router.put("/images", requireAuth, requireOwner, async (req, res) => {
   res.json({ ok: true, logo: next.logo || null, stamp: next.stamp || null });
 });
 
+// เลือกลูกค้าเพื่อสร้างใบ — ลูกค้าของฉันขึ้นก่อน แล้วตามด้วยที่อัปเดตล่าสุด + บอกว่ามีใบอยู่แล้วกี่ใบ
+router.get("/customers", requireAuth, async (req, res) => {
+  if (!can(req.staff, "quotes.create")) return res.status(403).json(NO_RIGHT);
+  const params = [myIds(req.staff)];
+  let where = "s.deleted_at IS NULL";
+  const term = String(req.query.q || "").trim().slice(0, 60);
+  if (term) {
+    params.push(`%${term}%`);
+    const digits = term.replace(/\D/g, "");
+    where += ` AND (s.customer_name ILIKE $2 OR s.customer_code ILIKE $2 OR s.customer_phone ILIKE $2`;
+    if (digits.length >= 4) {
+      params.push(`%${digits}%`);
+      where += ` OR regexp_replace(COALESCE(s.customer_phone,''), '\\D', '', 'g') LIKE $3`;
+    }
+    where += ")";
+  }
+  const r = await query(
+    `SELECT s.id, s.customer_name, s.customer_phone, s.status,
+            (s.created_by = ANY($1) OR s.sales_staff_id = ANY($1)
+              OR EXISTS (SELECT 1 FROM appointments a WHERE a.survey_id = s.id AND a.assigned_staff_id = ANY($1))) AS mine,
+            (SELECT COUNT(*)::int FROM quotes q WHERE q.survey_id = s.id) AS quotes
+     FROM surveys s WHERE ${where}
+     ORDER BY mine DESC, s.updated_at DESC NULLS LAST, s.id DESC LIMIT 30`,
+    params
+  );
+  res.json({ ok: true, customers: r.rows });
+});
+
 router.get("/:id", requireAuth, async (req, res) => {
   if (!can(req.staff, "quotes.view")) return res.status(403).json(NO_RIGHT);
   const params = [Number(req.params.id) || 0];
