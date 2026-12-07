@@ -644,7 +644,7 @@ router.patch("/conversations/:id", requireAuth, requirePermission("chat.reply"),
 
   // ข้อมูลลูกค้า (เบอร์โทร / ที่อยู่ / โน้ต / LINE ID) — ส่งมาเฉพาะช่องที่ต้องการแก้, ค่าว่าง = ลบ
   // ตรวจทุกช่องก่อนบันทึกอะไรเลย (ไม่ให้บันทึกครึ่งๆ กลางๆ)
-  const INFO_FIELDS = { customer_phone: 30, customer_address: 500, customer_note: 2000, customer_line_id: 20 };
+  const INFO_FIELDS = { customer_phone: 100, customer_address: 500, customer_note: 2000, customer_line_id: 20 };
   const infoSets = [];
   const infoParams = [convo.id];
   for (const [field, max] of Object.entries(INFO_FIELDS)) {

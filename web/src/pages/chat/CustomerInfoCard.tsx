@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { api, ApiError } from "../../lib/api";
 import type { Conversation } from "../../lib/chat";
+import { parsePhones } from "../../lib/phones";
 
 // การ์ดข้อมูลลูกค้าในหน้าแชท: เบอร์โทร (กดโทรได้), ที่อยู่ (กดเปิดแผนที่ได้), โน้ตของทีม (ลูกค้าไม่เห็น)
 export default function CustomerInfoCard({
@@ -18,6 +19,8 @@ export default function CustomerInfoCard({
   const lineUrl = c.customer_line_id ? `https://line.me/ti/p/~${encodeURIComponent(c.customer_line_id)}` : null;
   const [editing, setEditing] = useState(false);
   const [open, setOpen] = useState(false);
+  // แยกเบอร์ทีละเบอร์ — เดิมรวมตัวเลขทั้งหมดเป็นเบอร์เดียว ทำให้กดโทรผิดเบอร์
+  const phones = parsePhones(c.customer_phone);
 
   if (editing) {
     return <EditForm conversation={c} onCancel={() => setEditing(false)} onSaved={(nc) => (onChange(nc), setEditing(false), setOpen(true))} />;
@@ -57,13 +60,22 @@ export default function CustomerInfoCard({
             LINE
           </a>
         )}
-        {c.customer_phone && (
+        {phones.length === 1 && (
           <a
-            href={`tel:${c.customer_phone.replace(/[^\d+]/g, "")}`}
+            href={`tel:${phones[0].number}`}
             className="flex-shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 ring-1 ring-emerald-200"
           >
             📞 โทร
           </a>
+        )}
+        {phones.length > 1 && (
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            className="flex-shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 ring-1 ring-emerald-200"
+          >
+            📞 โทร ({phones.length})
+          </button>
         )}
       </div>
 
@@ -71,9 +83,22 @@ export default function CustomerInfoCard({
         <div className="mt-3 space-y-2.5 text-sm">
           {c.customer_phone && (
             <InfoRow label="เบอร์โทร">
-              <a href={`tel:${c.customer_phone.replace(/[^\d+]/g, "")}`} className="text-brand-navy underline-offset-2 hover:underline">
-                {c.customer_phone}
-              </a>
+              {phones.length === 0 ? (
+                <span>{c.customer_phone}</span>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {phones.map((p, i) => (
+                    <a
+                      key={i}
+                      href={`tel:${p.number}`}
+                      className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1.5 text-sm text-emerald-800 ring-1 ring-emerald-200"
+                    >
+                      📞 {p.label && <span className="text-emerald-700">{p.label}</span>} <span className="font-medium">{p.display}</span>
+                      {!p.valid && <span className="text-xs text-amber-700">(เบอร์ไม่ครบ?)</span>}
+                    </a>
+                  ))}
+                </div>
+              )}
             </InfoRow>
           )}
           {c.customer_line_id && lineUrl && (
@@ -174,11 +199,17 @@ function EditForm({
       <input
         value={phone}
         onChange={(e) => setPhone(e.target.value)}
-        inputMode="tel"
-        maxLength={30}
-        placeholder="เบอร์โทร เช่น 081-234-5678"
+        maxLength={100}
+        placeholder="เบอร์โทร เช่น 081-234-5678 หรือ 081-234-5678 คุณเอ 089-765-4321"
         className={input}
       />
+      {parsePhones(phone)
+        .filter((p) => !p.valid)
+        .map((p, i) => (
+          <p key={i} className="-mt-1 text-xs text-amber-700">
+            ⚠️ เบอร์ {p.number} มี {p.number.length} หลัก — ไม่ครบหรือเปล่า ตรวจอีกครั้ง (บันทึกได้)
+          </p>
+        ))}
       <input
         value={lineId}
         onChange={(e) => setLineId(e.target.value)}
