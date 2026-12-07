@@ -28,7 +28,7 @@ import {
 // เจ้าของ/แอดมิน/ผู้ช่วย: แก้ราคา ส่วนลด VAT วันที่ สาขา หมายเหตุ และเพิ่มรายการเองได้
 
 const input =
-  "w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm focus:border-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy/20 disabled:bg-gray-50 disabled:text-gray-500";
+  "w-full rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm focus:border-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy/20 disabled:bg-gray-50 disabled:text-gray-500";
 const chip = (on: boolean) =>
   `rounded-full border px-3 py-1.5 text-sm font-medium transition ${
     on ? "border-brand-navy bg-brand-navy text-white" : "border-gray-200 bg-white text-gray-700 hover:border-brand-navy/40"
@@ -68,6 +68,13 @@ export default function QuoteFormPage() {
 
   const [settings, setSettings] = useState<QuoteSettings | null>(null);
   const [full, setFull] = useState(false);
+  const [salesNames, setSalesNames] = useState<string[]>([]);
+  useEffect(() => {
+    api
+      .get<{ staff: { name: string; role: string }[] }>("/staff")
+      .then((r) => setSalesNames(r.staff.filter((x) => ["sales", "admin", "assistant"].includes(x.role)).map((x) => x.name)))
+      .catch(() => {});
+  }, []);
   const [q, setQ] = useState<QuoteData | null>(null);
   const [surveyId, setSurveyId] = useState<number | null>(surveyParam ? Number(surveyParam) : null);
   const [docNo, setDocNo] = useState<string | null>(null);
@@ -374,7 +381,20 @@ export default function QuoteFormPage() {
           </label>
           <label className="block text-sm">
             <span className="mb-1 block text-gray-600">ผู้เสนอราคา (เซล)</span>
-            <input className={input} value={c.sales} maxLength={100} onChange={(e) => update((d) => void (d.customer.sales = e.target.value))} />
+            <select
+              className={input}
+              value={c.sales}
+              disabled={!full && staff?.role === "sales"}
+              onChange={(e) => update((d) => void (d.customer.sales = e.target.value))}
+            >
+              <option value="">— เลือกชื่อ —</option>
+              {c.sales && !salesNames.includes(c.sales) && <option value={c.sales}>{c.sales}</option>}
+              {salesNames.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
           </label>
         </div>
       </section>
