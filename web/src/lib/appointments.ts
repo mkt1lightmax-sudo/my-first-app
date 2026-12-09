@@ -22,9 +22,15 @@ export const APPOINTMENT_STATUS_COLORS: Record<AppointmentStatus, string> = {
   rescheduled: "bg-amber-100 text-amber-700",
 };
 
+// งานเกี่ยวกับ — โซลาร์เป็นค่าเริ่มต้น ไม่ต้องเขียนต่อท้ายป้าย
+export const DEFAULT_CATEGORY = "โซลาร์";
+export const typeLabelWithCategory = (type: AppointmentType, category?: string | null) =>
+  APPOINTMENT_TYPE_LABELS[type] + (category && category !== DEFAULT_CATEGORY ? ` · ${category}` : "");
+
 export type Appointment = {
   id: number;
   type: AppointmentType;
+  category?: string;
   survey_id: number | null;
   customer_name: string;
   customer_phone: string | null;

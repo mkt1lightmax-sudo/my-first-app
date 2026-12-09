@@ -73,8 +73,14 @@ router.get("/survey-slots", requireAuth, async (req, res) => {
   res.json({ ok: true, date, surveyors, slots: result });
 });
 
+// งานเกี่ยวกับ: ค่าเริ่มต้น 3 อย่าง + ที่ทีมเคยพิมพ์เอง
+const DEFAULT_CATEGORY = "โซลาร์";
+const BASE_CATEGORIES = ["โซลาร์", "โคมไฟ", "โคมถนน"];
+const cleanCategory = (v) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, 40) || DEFAULT_CATEGORY;
+
 const EDITABLE_FIELDS = [
   "type",
+  "category",
   "survey_id",
   "customer_name",
   "customer_phone",
@@ -151,7 +157,9 @@ async function advanceCustomerStatus(appointment, staffId) {
 async function notifyAssignment(appointment, actingStaffId) {
   if (!appointment.assigned_staff_id || appointment.assigned_staff_id === actingStaffId) return;
 
-  const typeLabel = TYPE_LABELS[appointment.type] ?? appointment.type;
+  const typeLabel =
+    (TYPE_LABELS[appointment.type] ?? appointment.type) +
+    (appointment.category && appointment.category !== DEFAULT_CATEGORY ? ` (${appointment.category})` : "");
   const date = new Date(appointment.scheduled_start).toLocaleString("th-TH", {
     dateStyle: "medium",
     timeStyle: "short",
@@ -165,6 +173,13 @@ async function notifyAssignment(appointment, actingStaffId) {
     appointment.id,
   ]);
 }
+
+// ปุ่ม "งานเกี่ยวกับ": ค่าเริ่มต้นก่อน แล้วตามด้วยที่ทีมใช้บ่อย
+router.get("/categories", requireAuth, async (req, res) => {
+  const r = await query("SELECT category, COUNT(*)::int AS n FROM appointments GROUP BY category ORDER BY n DESC, category LIMIT 30");
+  const extra = r.rows.map((x) => x.category).filter((c) => c && !BASE_CATEGORIES.includes(c));
+  res.json({ ok: true, categories: [...BASE_CATEGORIES, ...extra] });
+});
 
 router.post("/", requireAuth, requirePermission("appointments.create"), async (req, res) => {
   const { type, customer_name, scheduled_start, scheduled_end } = req.body;
@@ -188,8 +203,8 @@ router.post("/", requireAuth, requirePermission("appointments.create"), async (r
   const result = await query(
     `INSERT INTO appointments (
        type, survey_id, customer_name, customer_phone, customer_address,
-       scheduled_start, scheduled_end, assigned_staff_id, status, notes, created_by, map_url, latitude, longitude
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+       scheduled_start, scheduled_end, assigned_staff_id, status, notes, created_by, map_url, latitude, longitude, category
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
      RETURNING *`,
     [
       req.body.type,
@@ -206,6 +221,7 @@ router.post("/", requireAuth, requirePermission("appointments.create"), async (r
       mapUrl,
       Number.isFinite(Number(req.body.latitude)) && req.body.latitude !== null && req.body.latitude !== undefined ? Number(req.body.latitude) : null,
       Number.isFinite(Number(req.body.longitude)) && req.body.longitude !== null && req.body.longitude !== undefined ? Number(req.body.longitude) : null,
+      cleanCategory(req.body.category),
     ]
   );
 
@@ -246,6 +262,10 @@ router.get("/", requireAuth, async (req, res) => {
   if (req.query.type) {
     params.push(req.query.type);
     conditions.push(`a.type = $${params.length}`);
+  }
+  if (req.query.category) {
+    params.push(String(req.query.category));
+    conditions.push(`a.category = $${params.length}`);
   }
   if (req.query.assigned_staff_id) {
     params.push(req.query.assigned_staff_id);
@@ -369,6 +389,7 @@ router.patch("/:id", requireAuth, async (req, res) => {
     for (const f of FEE_FIELDS) delete req.body[f];
   }
   applyFeeFields(req.body, existing.rows[0], req.staff);
+  if ("category" in req.body) req.body.category = cleanCategory(req.body.category);
 
   if ("map_url" in req.body) {
     const t = String(req.body.map_url || "").trim();

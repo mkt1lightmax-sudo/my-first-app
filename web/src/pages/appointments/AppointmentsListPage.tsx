@@ -10,6 +10,8 @@ import {
   APPOINTMENT_STATUS_LABELS,
   APPOINTMENT_STATUS_COLORS,
   formatJobRange,
+  typeLabelWithCategory,
+  DEFAULT_CATEGORY,
   dateKey,
   isOverdue,
   dayHeading,
@@ -31,6 +33,7 @@ export default function AppointmentsListPage() {
   const [tab, setTab] = useState<Tab>("upcoming");
   const [type, setType] = useState<AppointmentType | "">("");
   const [mine, setMine] = useState(false);
+  const [category, setCategory] = useState("");
   const [closingId, setClosingId] = useState<number | null>(null);
 
   function load() {
@@ -44,7 +47,7 @@ export default function AppointmentsListPage() {
   // แยกแท็บ + กรอง + เรียง
   const { counts, groups } = useMemo(() => {
     const now = Date.now();
-    const all = (appointments ?? []).filter((a) => (!type || a.type === type) && (!mine || a.assigned_staff_id === staff?.id));
+    const all = (appointments ?? []).filter((a) => (!type || a.type === type) && (!category || (a.category || DEFAULT_CATEGORY) === category) && (!mine || a.assigned_staff_id === staff?.id));
     const byTab: Record<Tab, Appointment[]> = {
       upcoming: all.filter((a) => a.status === "scheduled" && !isOverdue(a, now)).sort((a, b) => a.scheduled_start.localeCompare(b.scheduled_start)),
       overdue: all.filter((a) => isOverdue(a, now)).sort((a, b) => a.scheduled_start.localeCompare(b.scheduled_start)),
@@ -58,7 +61,9 @@ export default function AppointmentsListPage() {
       g.at(-1)!.items.push(a);
     }
     return { counts: { upcoming: byTab.upcoming.length, overdue: byTab.overdue.length, done: byTab.done.length }, groups: g };
-  }, [appointments, tab, type, mine, staff?.id]);
+  }, [appointments, tab, type, category, mine, staff?.id]);
+  // ตัวกรอง "งานเกี่ยวกับ" แสดงเฉพาะเมื่อมีงานมากกว่า 1 หมวด
+  const categoryOptions = useMemo(() => [...new Set((appointments ?? []).map((a) => a.category || DEFAULT_CATEGORY))], [appointments]);
 
   // ปิดงานเร็ว (แอดมิน / ผู้ช่วยแอดมิน)
   async function closeJob(a: Appointment, status: "completed" | "cancelled") {
@@ -134,6 +139,19 @@ export default function AppointmentsListPage() {
           {mine ? "✓ " : ""}งานของฉัน
         </button>
       </div>
+      {categoryOptions.length > 1 && (
+        <div className="no-scrollbar -mx-4 mb-3 flex items-center gap-1.5 overflow-x-auto px-4 text-xs">
+          {["", ...categoryOptions].map((c) => (
+            <button
+              key={c || "all"}
+              onClick={() => setCategory(c)}
+              className={`flex-shrink-0 rounded-full px-2.5 py-0.5 ${category === c ? "bg-gray-700 text-white" : "bg-white text-gray-500 ring-1 ring-gray-200"}`}
+            >
+              {c || "ทุกงาน"}
+            </button>
+          ))}
+        </div>
+      )}
 
       {tab === "overdue" && counts.overdue > 0 && (
         <p className="mb-3 rounded-xl bg-[#FBEFE3] px-3 py-2 text-sm text-[#9A5B23]">
@@ -176,7 +194,7 @@ export default function AppointmentsListPage() {
                       </div>
                       <div className="mt-1 text-xs text-gray-500">
                         <span className={`mr-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${APPOINTMENT_TYPE_STYLES[a.type].badge}`}>
-                          {APPOINTMENT_TYPE_LABELS[a.type]}
+                          {typeLabelWithCategory(a.type, a.category)}
                         </span>
                         {formatJobRange(a)}
                       </div>

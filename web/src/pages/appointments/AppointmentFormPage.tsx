@@ -61,6 +61,15 @@ export default function AppointmentFormPage() {
   const [searchParams] = useSearchParams();
 
   const [type, setType] = useState<AppointmentType>("site_survey");
+  const [category, setCategory] = useState("โซลาร์");
+  const [categories, setCategories] = useState<string[]>(["โซลาร์", "โคมไฟ", "โคมถนน"]);
+  const [addingCategory, setAddingCategory] = useState(false);
+  useEffect(() => {
+    api
+      .get<{ categories: string[] }>("/appointments/categories")
+      .then((r) => setCategories(r.categories))
+      .catch(() => {});
+  }, []);
   const [surveyId, setSurveyId] = useState(searchParams.get("surveyId") ?? "");
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
@@ -119,6 +128,7 @@ export default function AppointmentFormPage() {
       const a = d.appointment;
       setCanUpdateLocation(d.canUpdateLocation);
       setType(a.type);
+      setCategory(a.category || "โซลาร์");
       setSurveyId(a.survey_id ? String(a.survey_id) : "");
       setCustomerName(a.customer_name);
       setCustomerPhone(a.customer_phone ?? "");
@@ -194,6 +204,7 @@ export default function AppointmentFormPage() {
     try {
       const payload = {
         type,
+        category: category.trim() || "โซลาร์",
         survey_id: surveyId ? Number(surveyId) : undefined,
         customer_name: customerName,
         customer_phone: customerPhone.replace(/[\s-]/g, "") || undefined,
@@ -329,6 +340,53 @@ export default function AppointmentFormPage() {
                 {APPOINTMENT_TYPE_LABELS[t]}
               </button>
             ))}
+          </div>
+        </div>
+
+        <div>
+          <label className={labelClass}>งานเกี่ยวกับ</label>
+          <div className="flex flex-wrap gap-1.5">
+            {[...categories, ...(categories.includes(category) ? [] : [category])].map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => {
+                  setCategory(c);
+                  setAddingCategory(false);
+                }}
+                className={`rounded-full border px-3 py-1 text-sm ${
+                  category === c && !addingCategory ? "border-brand-navy bg-brand-navy font-medium text-white" : "border-gray-200 text-gray-600 hover:border-brand-navy/40"
+                }`}
+              >
+                {c}
+              </button>
+            ))}
+            {addingCategory ? (
+              <input
+                autoFocus
+                maxLength={40}
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                onBlur={() => {
+                  if (!category.trim()) setCategory("โซลาร์");
+                  setAddingCategory(false);
+                }}
+                onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), (e.target as HTMLInputElement).blur())}
+                placeholder="พิมพ์ชื่องาน"
+                className="w-36 rounded-full border border-brand-navy px-3 py-1 text-sm focus:outline-none"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setCategory("");
+                  setAddingCategory(true);
+                }}
+                className="rounded-full border border-dashed border-gray-300 px-3 py-1 text-sm text-gray-500 hover:border-brand-navy/40"
+              >
+                + อื่นๆ
+              </button>
+            )}
           </div>
         </div>
 

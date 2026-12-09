@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../lib/api";
-import {
+import { typeLabelWithCategory, DEFAULT_CATEGORY,
   APPOINTMENT_TYPE_LABELS,
   APPOINTMENT_STATUS_LABELS,
   APPOINTMENT_STATUS_COLORS,
@@ -40,6 +40,8 @@ export default function CalendarPage() {
   const [selectedDate, setSelectedDate] = useState(dateKey(today));
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [timeOff, setTimeOff] = useState<TimeOff[]>([]);
+  const [category, setCategory] = useState("");
+  const categoryOptions = useMemo(() => [...new Set(appointments.map((a) => a.category || DEFAULT_CATEGORY))], [appointments]);
 
   const monthStart = visibleMonth;
   const monthEnd = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() + 1, 0);
@@ -62,6 +64,7 @@ export default function CalendarPage() {
   const appointmentsByDate = useMemo(() => {
     const map = new Map<string, Appointment[]>();
     for (const a of appointments) {
+      if (category && (a.category || DEFAULT_CATEGORY) !== category) continue;
       const start = new Date(a.scheduled_start);
       const end = new Date(a.scheduled_end);
       const day = new Date(start.getFullYear(), start.getMonth(), start.getDate());
@@ -73,7 +76,7 @@ export default function CalendarPage() {
       }
     }
     return map;
-  }, [appointments]);
+  }, [appointments, category]);
 
   const cells = useMemo(() => {
     const firstWeekday = monthStart.getDay();
@@ -102,6 +105,20 @@ export default function CalendarPage() {
         </Link>
       </div>
 
+
+      {categoryOptions.length > 1 && (
+        <div className="no-scrollbar mb-3 flex items-center gap-1.5 overflow-x-auto text-xs">
+          {["", ...categoryOptions].map((c) => (
+            <button
+              key={c || "all"}
+              onClick={() => setCategory(c)}
+              className={`flex-shrink-0 rounded-full px-2.5 py-0.5 ${category === c ? "bg-gray-700 text-white" : "bg-white text-gray-500 ring-1 ring-gray-200"}`}
+            >
+              {c || "ทุกงาน"}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="rounded-2xl border bg-white p-4">
         <div className="mb-3 flex items-center justify-between">
           <button onClick={() => goToMonth(-1)} className="rounded-lg px-2 py-1 text-gray-500 hover:bg-gray-100">
@@ -214,7 +231,7 @@ export default function CalendarPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-gray-900">{dayTimeLabel(a, selectedDate)}</span>
                     <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${APPOINTMENT_TYPE_STYLES[a.type].badge}`}>
-                      {APPOINTMENT_TYPE_LABELS[a.type]}
+                      {typeLabelWithCategory(a.type, a.category)}
                     </span>
                     {dayIndexLabel(a, selectedDate) && (
                       <span className="rounded-full border border-gray-200 px-2 py-0.5 text-[11px] text-gray-600">{dayIndexLabel(a, selectedDate)}</span>
