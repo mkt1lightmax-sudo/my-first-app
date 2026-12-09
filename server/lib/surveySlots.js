@@ -1,11 +1,14 @@
 // คิวสำรวจหน้างาน: เลือกได้เฉพาะช่องเวลาที่กำหนด งานละ 2 ชม. คิดแยกตามช่างสำรวจ
 // - งานที่คร่อมพักเที่ยง (12:00–13:00) เช่น นัด 11:00 จบ 13:00 → พักเที่ยงหลังงาน ช่างว่างอีกทีตอน 14:00
+// - เผื่อเดินทาง 1 ชม. ระหว่างงาน (งานจบ 15:00 → งานถัดไปเริ่มได้ 16:00)
 // - ช่างแจ้งหยุดได้: ทั้งวัน / ครึ่งเช้า (ก่อน 12:00) / ครึ่งบ่าย (ตั้งแต่ 13:00)
 // เวลาทั้งหมดคิดตามเวลาไทย (+07:00)
 
 const SLOT_TIMES = ["09:00", "10:00", "11:00", "13:00", "14:00", "15:00"];
 const SURVEY_HOURS = 2;
 const HOUR = 60 * 60 * 1000;
+// เวลาเดินทางระหว่างงาน: งานถัดไปเริ่มได้หลังงานก่อนหน้าจบอย่างน้อย 1 ชม. (แอดมินจองชิดได้ด้วย "เวลาอื่น")
+const TRAVEL = HOUR;
 const TZ = "+07:00";
 
 const at = (date, hhmm) => new Date(`${date}T${hhmm}:00${TZ}`);
@@ -43,7 +46,8 @@ function conflictReason({ work, busy }, appointments, offs) {
   }
   for (const a of appointments) {
     const b = busyInterval(a);
-    if (overlaps(busy, b)) return `ติดงาน ${hhmm(a.scheduled_start)}–${hhmm(a.scheduled_end)} · ${a.customer_name}`;
+    const withTravel = (x) => ({ start: x.start, end: new Date(x.end.getTime() + TRAVEL) });
+    if (overlaps(withTravel(busy), withTravel(b))) return `ติดงาน ${hhmm(a.scheduled_start)}–${hhmm(a.scheduled_end)} · ${a.customer_name}`;
   }
   return null;
 }
