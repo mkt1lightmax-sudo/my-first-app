@@ -1191,17 +1191,15 @@ router.post("/conversations/:id/shop-stickers", requireAuth, requirePermission("
   const ctx = await loadForSend(req, res);
   if (!ctx) return;
   const { convo, account } = ctx;
-  if (account.channel === "line") {
-    return res.status(400).json({ ok: false, error: "สติกเกอร์ร้านใช้กับแชท Facebook / Instagram — LINE ใช้สติกเกอร์ LINE" });
-  }
-
   const proto = req.get("x-forwarded-proto") || req.protocol;
   // ?v=ขนาดไฟล์ — ถ้าเปลี่ยนรูป Meta จะไม่ใช้รูปเก่าที่จำไว้
   const url = `${proto}://${req.get("x-forwarded-host") || req.get("host")}/api/chat/media/${sticker.token}?v=${sticker.size}`;
-  const target = await loadReplyTarget(convo, req.body?.replyTo);
+  // LINE: ส่งสติกเกอร์ของเราเองไม่ได้ → ส่งเป็นรูป (รูปใน LINE ตอบกลับข้อความไม่ได้)
+  const target = account.channel === "line" ? null : await loadReplyTarget(convo, req.body?.replyTo);
   let externalId = null;
   try {
-    externalId = await meta.sendImage(account.meta_page_token, convo.external_user_id, url, target?.external_message_id);
+    if (account.channel === "line") externalId = await sendLine(account, convo, line.imageMessage(url));
+    else externalId = await meta.sendImage(account.meta_page_token, convo.external_user_id, url, target?.external_message_id);
   } catch (err) {
     console.error("send shop sticker error:", err);
     return res.status(502).json({ ok: false, error: `ส่งสติกเกอร์ไป ${account.name} ไม่สำเร็จ` });

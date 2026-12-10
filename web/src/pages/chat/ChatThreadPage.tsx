@@ -675,7 +675,7 @@ export default function ChatThreadPage() {
 
       {stickerOpen &&
         (conversation?.channel === "line" ? (
-          <StickerPicker sending={sending} onPick={sendSticker} onClose={() => setStickerOpen(false)} />
+          <StickerPicker sending={sending} onPick={sendSticker} onPickShop={sendShopSticker} onClose={() => setStickerOpen(false)} />
         ) : (
           <ShopStickerPicker
             sending={sending}
