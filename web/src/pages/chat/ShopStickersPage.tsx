@@ -6,9 +6,9 @@ import { isOwner } from "../../lib/permissions";
 import { blobToBase64 } from "../../lib/imageResize";
 import { clearShopStickerCache, type ShopSticker } from "./ShopStickerPicker";
 
-const MAX_SIDE = 512;
+const MAX_SIDE = 240; // ขนาดราวสติกเกอร์ทั่วไป (Messenger แสดงตามขนาดรูป)
 
-// ย่อรูปสติกเกอร์ให้ด้านยาวไม่เกิน 512px — เก็บเป็น PNG (พื้นใสยังใสอยู่)
+// ย่อรูปสติกเกอร์ให้ด้านยาวไม่เกิน 240px — เก็บเป็น PNG (พื้นใสยังใสอยู่)
 async function prepareSticker(file: File): Promise<string> {
   if (file.type !== "image/png" && file.type !== "image/jpeg" && file.type !== "image/webp") {
     throw new Error("เลือกรูป PNG, JPG หรือ WEBP");

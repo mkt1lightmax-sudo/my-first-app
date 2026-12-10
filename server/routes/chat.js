@@ -783,8 +783,10 @@ async function saveOutgoing({ convo, staff, type, text, msgMeta = null, external
       `INSERT INTO chat_messages (conversation_id, direction, message_type, text, meta, sent_by_staff_id, external_message_id)
        VALUES ($1, 'out', $2, $3, $4, $5, $6)
        ON CONFLICT (external_message_id) WHERE external_message_id IS NOT NULL
-       DO UPDATE SET sent_by_staff_id = EXCLUDED.sent_by_staff_id, meta = COALESCE(EXCLUDED.meta, chat_messages.meta)
+       DO UPDATE SET sent_by_staff_id = EXCLUDED.sent_by_staff_id, meta = COALESCE(EXCLUDED.meta, chat_messages.meta),
+                     message_type = EXCLUDED.message_type, text = EXCLUDED.text
        RETURNING id, direction, message_type, text, meta, created_at, (external_message_id IS NOT NULL) AS has_external`,
+      // ข้อมูลของเราเป็นหลัก — echo จาก Meta อาจบันทึกไว้ก่อนเป็น "รูปภาพ" ทั้งที่เราส่งสติกเกอร์ร้าน
       [convo.id, type, text, msgMeta ? JSON.stringify(msgMeta) : null, staff.id, externalId]
     )
   ).rows[0];
@@ -1100,7 +1102,7 @@ router.post("/conversations/:id/stickers", requireAuth, requirePermission("chat.
 // ส่งสติกเกอร์ร้านให้ลูกค้า (Facebook / Instagram — ส่งเป็นรูปภาพ) — body: { stickerId, replyTo }
 router.post("/conversations/:id/shop-stickers", requireAuth, requirePermission("chat.reply"), async (req, res) => {
   const sticker = (
-    await query("SELECT id, label, token FROM shop_stickers WHERE id = $1 AND is_active", [Number(req.body?.stickerId)])
+    await query("SELECT id, label, token, size FROM shop_stickers WHERE id = $1 AND is_active", [Number(req.body?.stickerId)])
   ).rows[0];
   if (!sticker) return res.status(404).json({ ok: false, error: "ไม่พบสติกเกอร์นี้ (อาจถูกลบไปแล้ว)" });
   const ctx = await loadForSend(req, res);
@@ -1111,7 +1113,8 @@ router.post("/conversations/:id/shop-stickers", requireAuth, requirePermission("
   }
 
   const proto = req.get("x-forwarded-proto") || req.protocol;
-  const url = `${proto}://${req.get("x-forwarded-host") || req.get("host")}/api/chat/media/${sticker.token}`;
+  // ?v=ขนาดไฟล์ — ถ้าเปลี่ยนรูป Meta จะไม่ใช้รูปเก่าที่จำไว้
+  const url = `${proto}://${req.get("x-forwarded-host") || req.get("host")}/api/chat/media/${sticker.token}?v=${sticker.size}`;
   const target = await loadReplyTarget(convo, req.body?.replyTo);
   let externalId = null;
   try {

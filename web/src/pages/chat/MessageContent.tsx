@@ -19,11 +19,16 @@ function lineStickerUrl(m: ChatMessage) {
 /** true = แสดงแบบไม่มีกรอบ bubble (รูป/สติกเกอร์) */
 export function isBareMedia(m: ChatMessage) {
   if (m.message_type === "image") return true;
+  if (m.meta?.shopStickerId) return true;
   if (m.message_type === "sticker") return Boolean(lineStickerUrl(m) || m.meta?.url);
   return false;
 }
 
 export default function MessageContent({ m, out }: { m: ChatMessage; out: boolean }) {
+  // สติกเกอร์ร้าน — แสดงขนาดสติกเกอร์ (ข้อความเก่าบางอันบันทึกเป็น "image")
+  if (m.meta?.shopStickerId && m.meta?.url) {
+    return <img src={m.meta.url} alt="สติกเกอร์" loading="lazy" className="h-28 w-28 object-contain" />;
+  }
   switch (m.message_type) {
     case "image":
       return <ChatImage src={mediaUrl(m)} />;
