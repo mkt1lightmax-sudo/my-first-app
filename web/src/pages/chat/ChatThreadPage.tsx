@@ -879,6 +879,7 @@ function MessageBubble({ m, onReply, onLongPress }: { m: ChatMessage; onReply?: 
           </div>
         )}
         {out && m.staff_name && <div className="mt-0.5 text-right text-[12px] text-gray-400">{m.staff_name}</div>}
+        {out && !m.staff_name && m.meta?.auto && <div className="mt-0.5 text-right text-[12px] text-gray-400">🤖 ตอบอัตโนมัติ</div>}
       </div>
       {!out && <span className="mb-0.5 text-[12px] text-gray-400">{time}</span>}
       {!out && replyButton}

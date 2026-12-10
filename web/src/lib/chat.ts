@@ -125,6 +125,7 @@ export type ChatMessage = {
     emojis?: { index: number; length: number; productId: string; emojiId: string }[]; // อีโมจิ LINE ในข้อความ
     mediaToken?: string; // รูปที่พนักงานส่งจากแอปเรา
     shopStickerId?: number; // สติกเกอร์ร้าน (Facebook / IG)
+    auto?: boolean; // เพจตอบอัตโนมัติ (ดึงจากประวัติแชท Facebook)
   } | null;
   created_at: string;
   staff_name?: string | null;

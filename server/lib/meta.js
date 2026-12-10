@@ -65,6 +65,17 @@ async function getNameFromConversation(token, userId) {
   }
 }
 
+// ประวัติแชทล่าสุดจาก Facebook (ใหม่ → เก่า) — ใช้เติมข้อความที่ webhook ไม่ส่งมา
+// เช่น ข้อความตอบอัตโนมัติของเพจ (ข้อความทักทายโฆษณา / คำถามที่พบบ่อย)
+async function getRecentMessages(token, userId, limit = 20) {
+  const fields = `messages.limit(${limit}){id,created_time,from,message,sticker,attachments{image_data,mime_type,name,file_url}}`;
+  const d = await graphFetch(
+    token,
+    `/me/conversations?platform=messenger&user_id=${encodeURIComponent(userId)}&fields=${encodeURIComponent(fields)}`
+  );
+  return d.data?.[0]?.messages?.data || [];
+}
+
 // ส่งข้อความตอบลูกค้า (ใช้ได้ทั้ง Messenger และ IG) — คืนค่า message_id ของ Meta
 // replyToMid = ตอบกลับข้อความไหน (mid ของ Meta) — ลูกค้าจะเห็นเป็นการตอบกลับข้อความนั้น
 async function send(token, userId, text, replyToMid = null) {
@@ -257,5 +268,6 @@ module.exports = {
   pagesFromOAuthCode,
   messageToText,
   messageMeta,
+  getRecentMessages,
   REPLY_WINDOW_MS,
 };

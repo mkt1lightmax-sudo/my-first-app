@@ -186,6 +186,7 @@ router.post("/meta/webhook", async (req, res) => {
   }
 
   const matched = [];
+  const toSync = new Map();
   const channel = req.body?.object === "instagram" ? "instagram" : req.body?.object === "page" ? "messenger" : null;
   if (channel) {
     for (const entry of req.body.entry || []) {
@@ -201,11 +202,24 @@ router.post("/meta/webhook", async (req, res) => {
       for (const event of [...(entry.messaging || []), ...(entry.standby || [])]) {
         try {
           await handleMetaEvent(account, event);
+          // ลูกค้าทักมา → รอให้เพจตอบอัตโนมัติก่อน แล้วค่อยดึงประวัติมาเติม
+          if (channel === "messenger" && event.message && !event.message.is_echo && event.sender?.id) {
+            toSync.set(`${account.id}:${event.sender.id}`, { account, userId: String(event.sender.id) });
+          }
         } catch (err) {
           console.error("Meta event error:", err);
           summary.error = String(err.message).slice(0, 200);
         }
       }
+    }
+  }
+  if (toSync.size) {
+    await new Promise((r) => setTimeout(r, 3000));
+    for (const { account, userId } of toSync.values()) {
+      const convo = (
+        await query("SELECT id, external_user_id FROM chat_conversations WHERE account_id = $1 AND external_user_id = $2", [account.id, userId])
+      ).rows[0];
+      if (convo) await syncMetaHistory(account, convo, { minGapMs: 2000 }).catch(() => {});
     }
   }
   await logMetaWebhook({ ...summary, matchedAccounts: matched, result: channel ? "processed" : "ignored object" });
@@ -231,6 +245,69 @@ async function handleMetaEvent(account, event) {
     externalId: message.mid,
     at: new Date(event.timestamp || Date.now()),
   });
+}
+
+// เติมข้อความที่ webhook ไม่ส่งมา (ข้อความตอบอัตโนมัติของเพจ) จากประวัติแชทของ Facebook
+// เฉพาะ Messenger · ข้อความที่มีอยู่แล้วจะถูกข้าม (เทียบด้วย message id) · ไม่แจ้งเตือน
+const lastHistorySync = new Map(); // conversationId → เวลาที่ sync ล่าสุด (กันเรียก Facebook ถี่เกินไป)
+async function syncMetaHistory(account, convo, { minGapMs = 60000 } = {}) {
+  if (account?.channel !== "messenger" || !account.meta_page_token || !convo?.external_user_id) return 0;
+  const last = lastHistorySync.get(convo.id) || 0;
+  if (Date.now() - last < minGapMs) return 0;
+  lastHistorySync.set(convo.id, Date.now());
+
+  let items;
+  try {
+    items = await meta.getRecentMessages(account.meta_page_token, convo.external_user_id);
+  } catch (err) {
+    console.error("history sync failed:", err.message);
+    return 0;
+  }
+  let added = 0;
+  let newest = null;
+  for (const m of items) {
+    if (!m.id) continue;
+    const text = String(m.message || "").trim();
+    if (/replied to an ad\.?$/i.test(text)) continue; // ข้อความระบบ "xxx replied to an ad"
+    const inbound = String(m.from?.id) === String(convo.external_user_id);
+    const att = m.attachments?.data?.[0];
+    let type = "text";
+    let body = text;
+    let msgMeta = {};
+    if (!text && m.sticker) {
+      type = "sticker";
+      body = "[สติกเกอร์]";
+      msgMeta = { url: m.sticker };
+    } else if (!text && att?.image_data) {
+      type = "image";
+      body = "[รูปภาพ]";
+      msgMeta = { url: att.image_data.url };
+    } else if (!text && att) {
+      type = "file";
+      body = att.name ? `[ไฟล์] ${att.name}` : "[ไฟล์]";
+      msgMeta = { url: att.file_url || null, title: att.name || null };
+    } else if (!text) continue;
+    if (!inbound) msgMeta.auto = true; // ข้อความที่เพจตอบเอง ไม่ได้ส่งจากแอปเรา
+    msgMeta.synced = true;
+    const at = new Date(m.created_time);
+    const r = await query(
+      `INSERT INTO chat_messages (conversation_id, direction, message_type, text, meta, external_message_id, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING id`,
+      [convo.id, inbound ? "in" : "out", type, body, JSON.stringify(msgMeta), m.id, at]
+    );
+    if (r.rows[0]) {
+      added++;
+      if (!newest || at > newest.at) newest = { at, body, dir: inbound ? "in" : "out" };
+    }
+  }
+  if (newest) {
+    await query(
+      `UPDATE chat_conversations SET last_message_preview = $2, last_message_at = $3, last_message_direction = $4
+       WHERE id = $1 AND (last_message_at IS NULL OR last_message_at < $3)`,
+      [convo.id, newest.body, newest.at, newest.dir]
+    );
+  }
+  return added;
 }
 
 // สำเนาสั้นๆ ของข้อความที่ถูกตอบกลับ (แสดงในกล่องอ้างอิง)
@@ -696,6 +773,12 @@ router.get("/conversations/:id/messages", requireAuth, requirePermission("chat.v
   const convo = await selectConvo(req.params.id, req.staff.id);
   if (!convo) return res.status(404).json({ ok: false, error: "conversation not found" });
   if (!canSeeConvo(req.staff, convo)) return res.status(403).json(NOT_YOURS);
+
+  if (convo.channel === "messenger") {
+    const account = (await query("SELECT * FROM chat_accounts WHERE id = $1", [convo.account_id])).rows[0];
+    const raw = (await query("SELECT id, external_user_id FROM chat_conversations WHERE id = $1", [convo.id])).rows[0];
+    await syncMetaHistory(account, raw).catch(() => {});
+  }
 
   const messages = await query(
     `SELECT m.id, m.direction, m.message_type, m.text, m.meta, m.created_at, s.name AS staff_name,
