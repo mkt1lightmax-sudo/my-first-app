@@ -45,7 +45,23 @@ async function getProfile(token, channel, userId) {
     const name = [p.first_name, p.last_name].filter(Boolean).join(" ");
     return { displayName: name || null, pictureUrl: p.profile_pic || null };
   } catch {
-    return null; // บางบัญชีไม่อนุญาตให้ดึงโปรไฟล์ — ไม่เป็นไร
+    // Messenger: ดึงโปรไฟล์ตรงต้องใช้สิทธิ์ Business Asset User Profile Access (เราไม่ได้ขอ)
+    // → ใช้ชื่อจากรายการแชทของเพจแทน (ได้ชื่อ ไม่ได้รูป)
+    if (channel !== "instagram") return getNameFromConversation(token, userId);
+    return null;
+  }
+}
+
+async function getNameFromConversation(token, userId) {
+  try {
+    const d = await graphFetch(
+      token,
+      `/me/conversations?platform=messenger&user_id=${encodeURIComponent(userId)}&fields=participants`
+    );
+    const p = (d.data?.[0]?.participants?.data || []).find((x) => String(x.id) === String(userId));
+    return p?.name ? { displayName: p.name, pictureUrl: null } : null;
+  } catch {
+    return null;
   }
 }
 
