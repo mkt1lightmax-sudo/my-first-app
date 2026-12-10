@@ -14,6 +14,7 @@ import StaffListPage from './pages/staff/StaffListPage'
 import StaffFormPage from './pages/staff/StaffFormPage'
 import ChatThreadPage from './pages/chat/ChatThreadPage'
 import ChatAccountsPage from './pages/chat/ChatAccountsPage'
+import ShopStickersPage from './pages/chat/ShopStickersPage'
 import ChatReportPage from './pages/chat/ChatReportPage'
 import ChatLayout, { ChatIndex } from './pages/chat/ChatLayout'
 import PresentationPage from './pages/PresentationPage'
@@ -48,6 +49,7 @@ function App() {
               <Route path="/staff" element={<StaffListPage />} />
               <Route path="/staff/new" element={<StaffFormPage />} />
               <Route path="/chat/accounts" element={<ChatAccountsPage />} />
+              <Route path="/chat/stickers" element={<ShopStickersPage />} />
               <Route path="/quotes/settings" element={<QuoteSettingsPage />} />
               <Route path="/quotes" element={<RequirePermission permission="quotes.view"><QuoteListPage /></RequirePermission>} />
               <Route path="/quotes/new" element={<RequirePermission permission="quotes.create"><QuoteFormPage /></RequirePermission>} />

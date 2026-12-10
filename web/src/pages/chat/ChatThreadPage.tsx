@@ -5,6 +5,7 @@ import { CHANNEL_LABELS, formatBaht, metaReplyHoursLeft, ticketNumber, type Chat
 import TicketDetailsSheet from "./TicketDetailsSheet";
 import CustomerInfoCard from "./CustomerInfoCard";
 import StickerPicker, { rememberSticker } from "./StickerPicker";
+import ShopStickerPicker, { type ShopSticker } from "./ShopStickerPicker";
 import MessageContent, { isBareMedia } from "./MessageContent";
 import { Avatar } from "./ChatListPage";
 import CustomerPanel from "./CustomerPanel";
@@ -207,6 +208,26 @@ export default function ChatThreadPage() {
       setMessages((prev) => [...prev, d.message]);
       setReplyTo(null);
       rememberSticker(s);
+      setStickerOpen(false);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "ส่งสติกเกอร์ไม่สำเร็จ");
+      setStickerOpen(false);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function sendShopSticker(s: ShopSticker) {
+    if (sending) return;
+    setSending(true);
+    setError(null);
+    try {
+      const d = await api.post<{ ok: true; message: ChatMessage }>(`/chat/conversations/${id}/shop-stickers`, {
+        stickerId: s.id,
+        replyTo: replyTo?.id,
+      });
+      setMessages((prev) => [...prev, d.message]);
+      setReplyTo(null);
       setStickerOpen(false);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "ส่งสติกเกอร์ไม่สำเร็จ");
@@ -488,7 +509,7 @@ export default function ChatThreadPage() {
           >
             <ImageIcon className="h-6 w-6" />
           </button>
-          {conversation?.channel === "line" && (
+          {conversation && (
             <button
               type="button"
               onClick={() => setStickerOpen(true)}
@@ -652,7 +673,17 @@ export default function ChatThreadPage() {
         </div>
       )}
 
-      {stickerOpen && <StickerPicker sending={sending} onPick={sendSticker} onClose={() => setStickerOpen(false)} />}
+      {stickerOpen &&
+        (conversation?.channel === "line" ? (
+          <StickerPicker sending={sending} onPick={sendSticker} onClose={() => setStickerOpen(false)} />
+        ) : (
+          <ShopStickerPicker
+            sending={sending}
+            canManage={!!me && isOwner(me)}
+            onPick={sendShopSticker}
+            onClose={() => setStickerOpen(false)}
+          />
+        ))}
 
       {/* ยืนยันก่อนส่งไฟล์ PDF */}
       {pendingFile && (

@@ -38,6 +38,8 @@ const router = express.Router();
 router.use("/accounts", accountsRouter);
 // รายงานยอดขายจากแชท
 router.use("/reports", reportsRouter);
+// สติกเกอร์ร้าน (รูปมาสคอต) สำหรับแชท Facebook / Instagram
+router.use("/shop-stickers", require("./shopStickers"));
 
 // reply token ของ LINE ใช้ได้ไม่นาน — เผื่อเวลาไว้ให้ปลอดภัย
 const REPLY_TOKEN_MAX_AGE_MS = 50 * 1000;
@@ -922,11 +924,23 @@ router.post("/conversations/:id/files", requireAuth, requirePermission("chat.rep
   res.json({ ok: true, message });
 });
 
+// หาไฟล์จากรหัสสุ่ม: รูป/ไฟล์ที่เราส่ง (chat_media) หรือสติกเกอร์ร้าน (shop_stickers)
+async function findMedia(token) {
+  return (
+    await query(
+      `SELECT content_type, bytes, file_name FROM chat_media WHERE token = $1
+       UNION ALL SELECT content_type, bytes, NULL FROM shop_stickers WHERE token = $1
+       LIMIT 1`,
+      [token]
+    )
+  ).rows[0];
+}
+
 // ไฟล์ของข้อความ (รูป/PDF) — ที่เราส่งเองเก็บใน chat_media, ที่ลูกค้าส่งดึงจาก LINE / Meta
 // คืน { bytes, contentType, fileName } หรือ throw (status 410 = หมดอายุ)
 async function loadMessageBytes(msg, account) {
   if (msg.meta?.mediaToken) {
-    const m = (await query("SELECT content_type, bytes, file_name FROM chat_media WHERE token = $1", [msg.meta.mediaToken])).rows[0];
+    const m = await findMedia(msg.meta.mediaToken);
     if (!m) throw Object.assign(new Error("gone"), { status: 410 });
     return { bytes: m.bytes, contentType: m.content_type, fileName: m.file_name || msg.meta?.fileName || null };
   }
@@ -1083,11 +1097,51 @@ router.post("/conversations/:id/stickers", requireAuth, requirePermission("chat.
   res.json({ ok: true, message });
 });
 
+// ส่งสติกเกอร์ร้านให้ลูกค้า (Facebook / Instagram — ส่งเป็นรูปภาพ) — body: { stickerId, replyTo }
+router.post("/conversations/:id/shop-stickers", requireAuth, requirePermission("chat.reply"), async (req, res) => {
+  const sticker = (
+    await query("SELECT id, label, token FROM shop_stickers WHERE id = $1 AND is_active", [Number(req.body?.stickerId)])
+  ).rows[0];
+  if (!sticker) return res.status(404).json({ ok: false, error: "ไม่พบสติกเกอร์นี้ (อาจถูกลบไปแล้ว)" });
+  const ctx = await loadForSend(req, res);
+  if (!ctx) return;
+  const { convo, account } = ctx;
+  if (account.channel === "line") {
+    return res.status(400).json({ ok: false, error: "สติกเกอร์ร้านใช้กับแชท Facebook / Instagram — LINE ใช้สติกเกอร์ LINE" });
+  }
+
+  const proto = req.get("x-forwarded-proto") || req.protocol;
+  const url = `${proto}://${req.get("x-forwarded-host") || req.get("host")}/api/chat/media/${sticker.token}`;
+  const target = await loadReplyTarget(convo, req.body?.replyTo);
+  let externalId = null;
+  try {
+    externalId = await meta.sendImage(account.meta_page_token, convo.external_user_id, url, target?.external_message_id);
+  } catch (err) {
+    console.error("send shop sticker error:", err);
+    return res.status(502).json({ ok: false, error: `ส่งสติกเกอร์ไป ${account.name} ไม่สำเร็จ` });
+  }
+
+  const message = await saveOutgoing({
+    convo,
+    staff: req.staff,
+    type: "sticker",
+    text: "[สติกเกอร์]",
+    msgMeta: {
+      mediaToken: sticker.token,
+      url: `/api/chat/media/${sticker.token}`,
+      shopStickerId: sticker.id,
+      ...(target ? { replyTo: replySnapshot(target) } : {}),
+    },
+    externalId,
+  });
+  res.json({ ok: true, message });
+});
+
 // ลิงก์รูปที่เราส่งให้ลูกค้า — เปิดได้โดยไม่ต้องล็อกอิน เพราะ LINE / Meta ต้องดึงรูปจากที่นี่
 // ปลอดภัยด้วยรหัสสุ่ม 48 ตัวที่เดาไม่ได้
 router.get("/media/:token", async (req, res) => {
   if (!/^[a-f0-9]{48}$/.test(req.params.token)) return res.status(404).end();
-  const m = (await query("SELECT content_type, bytes, file_name FROM chat_media WHERE token = $1", [req.params.token])).rows[0];
+  const m = await findMedia(req.params.token);
   if (!m) return res.status(404).end();
   res.set("Content-Type", m.content_type);
   if (m.file_name) res.set("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(m.file_name)}`);
