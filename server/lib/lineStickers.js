@@ -1,6 +1,6 @@
 // สติกเกอร์ที่ LINE อนุญาตให้ LINE OA ส่งได้ (ตามรายการ "List of available stickers" ของ LINE Messaging API)
 // แต่ละชุด: packageId + ช่วงรหัสสติกเกอร์ (ต่อเนื่องกัน) — สติกเกอร์อื่นนอกจากนี้ LINE จะไม่ยอมให้ OA ส่ง
-const PACKAGES = [
+const ALL_PACKAGES = [
   { packageId: 11537, first: 52002734, last: 52002773, name: "Brown & Cony 1" },
   { packageId: 11538, first: 51626494, last: 51626533, name: "Brown & Cony 2" },
   { packageId: 11539, first: 52114110, last: 52114149, name: "Universtar BT21" },
@@ -18,8 +18,22 @@ const PACKAGES = [
   { packageId: 8525, first: 16581290, last: 16581313, name: "LINE Characters 7" },
 ];
 
+// ชุดที่แสดงในแผงเลือก — หลายชุดข้างบนเป็นชุดเดียวกันคนละภาษา (ญี่ปุ่น/จีน/อังกฤษ/ไทย)
+// เลยแสดงแค่ชุดละหนึ่ง (เลือกภาษาไทย/อังกฤษก่อน); ชุดที่ซ่อนยังส่งได้ (เผื่ออยู่ใน "ใช้ล่าสุด")
+const SHOWN = [
+  [11537, "Brown & Cony"],
+  [11538, "Brown & Cony 2"],
+  [11539, "BT21"],
+  [446, "Moon & James"],
+  [789, "Sally"],
+  [6136, "LINE Characters"],
+  [6359, "Brown & Cony (ไทย)"],
+  [8522, "Brown (EN)"],
+];
+const PACKAGES = SHOWN.map(([id, name]) => ({ ...ALL_PACKAGES.find((p) => p.packageId === id), name }));
+
 function isAllowed(packageId, stickerId) {
-  const p = PACKAGES.find((x) => x.packageId === Number(packageId));
+  const p = ALL_PACKAGES.find((x) => x.packageId === Number(packageId));
   const s = Number(stickerId);
   return Boolean(p && Number.isInteger(s) && s >= p.first && s <= p.last);
 }
