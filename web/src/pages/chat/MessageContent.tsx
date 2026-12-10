@@ -16,6 +16,23 @@ function lineStickerUrl(m: ChatMessage) {
   return `https://stickershop.line-scdn.net/stickershop/v1/sticker/${id}/android/sticker.png`;
 }
 
+// รูปย่อของข้อความ (ใช้ในกล่อง "ตอบกลับ") — null = ไม่มีรูปให้แสดง
+export function thumbUrl(m: ChatMessage): string | null {
+  if (m.meta?.shopStickerId && m.meta?.url) return m.meta.url;
+  if (m.message_type === "image") return mediaUrl(m);
+  if (m.message_type === "sticker") return lineStickerUrl(m) || m.meta?.url || null;
+  return null;
+}
+
+export const TYPE_LABELS: Record<string, string> = {
+  image: "รูปภาพ",
+  sticker: "สติกเกอร์",
+  video: "วิดีโอ",
+  audio: "ข้อความเสียง",
+  file: "ไฟล์",
+  location: "ตำแหน่ง",
+};
+
 /** true = แสดงแบบไม่มีกรอบ bubble (รูป/สติกเกอร์) */
 export function isBareMedia(m: ChatMessage) {
   if (m.message_type === "image") return true;

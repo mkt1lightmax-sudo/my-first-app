@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../../lib/api";
 import { CHANNEL_LABELS, formatBaht, metaReplyHoursLeft, ticketNumber, type ChatMessage, type Conversation } from "../../lib/chat";
@@ -6,7 +6,7 @@ import TicketDetailsSheet from "./TicketDetailsSheet";
 import CustomerInfoCard from "./CustomerInfoCard";
 import StickerPicker, { rememberSticker } from "./StickerPicker";
 import ShopStickerPicker, { type ShopSticker } from "./ShopStickerPicker";
-import MessageContent, { isBareMedia } from "./MessageContent";
+import MessageContent, { isBareMedia, thumbUrl, TYPE_LABELS } from "./MessageContent";
 import { Avatar } from "./ChatListPage";
 import CustomerPanel from "./CustomerPanel";
 import { useAuth } from "../../context/AuthContext";
@@ -24,6 +24,7 @@ export default function ChatThreadPage() {
   const canReply = can(me, "chat.reply");
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [pending, setPending] = useState<PreparedImage[]>([]);
@@ -430,6 +431,9 @@ export default function ChatThreadPage() {
               {newDay && <DateDivider iso={m.created_at} />}
               <MessageBubble
                 m={m}
+                quoted={m.meta?.replyTo ? byId.get(m.meta.replyTo.id) : undefined}
+                customerName={conversation?.display_name || "ลูกค้า"}
+                pageName={conversation?.account_name || "ร้าน"}
                 onLongPress={(rect) => setActionFor({ m, rect })}
                 onReply={
                   canReply && !closed && canQuote(m, conversation?.channel)
@@ -798,7 +802,21 @@ function jumpToMessage(id: number) {
   setTimeout(() => el.classList.remove("bg-amber-100"), 1500);
 }
 
-function MessageBubble({ m, onReply, onLongPress }: { m: ChatMessage; onReply?: () => void; onLongPress?: (rect: DOMRect) => void }) {
+function MessageBubble({
+  m,
+  quoted,
+  customerName,
+  pageName,
+  onReply,
+  onLongPress,
+}: {
+  m: ChatMessage;
+  quoted?: ChatMessage;
+  customerName: string;
+  pageName: string;
+  onReply?: () => void;
+  onLongPress?: (rect: DOMRect) => void;
+}) {
   const time = new Date(m.created_at).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" });
   const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // มือถือ: กดค้าง 0.5 วิ = แถบเมนูเล็ก ตอบกลับ / คัดลอก ลอยเหนือข้อความ
@@ -853,20 +871,7 @@ function MessageBubble({ m, onReply, onLongPress }: { m: ChatMessage; onReply?: 
         }}
         {...touchHandlers}
       >
-        {quote && (
-          <button
-            type="button"
-            onClick={() => jumpToMessage(quote.id)}
-            title="กดเพื่อดูข้อความต้นทาง"
-            className={`mb-0.5 block max-w-full truncate rounded-xl border-l-2 px-2.5 py-1 text-left text-xs hover:brightness-95 ${
-              out ? "ml-auto border-brand-navy/40 bg-brand-navy/5 text-gray-600" : "border-gray-300 bg-gray-100 text-gray-600"
-            }`}
-          >
-            <span className="font-medium">{quote.direction === "out" ? "ตอบข้อความของเรา" : "ตอบข้อความลูกค้า"}: </span>
-            {quote.text || "[ข้อความ]"}
-            <span className="ml-1 text-gray-400">↑</span>
-          </button>
-        )}
+        {quote && bare && <QuoteBox quote={quote} quoted={quoted} out={out} onBubble={false} customerName={customerName} pageName={pageName} />}
         {bare ? (
           <MessageContent m={m} out={out} />
         ) : (
@@ -875,6 +880,7 @@ function MessageBubble({ m, onReply, onLongPress }: { m: ChatMessage; onReply?: 
               out ? "rounded-2xl rounded-br-md bg-brand-navy text-white" : "rounded-2xl rounded-bl-md bg-white text-gray-900 shadow-sm ring-1 ring-gray-100"
             }`}
           >
+            {quote && <QuoteBox quote={quote} quoted={quoted} out={out} onBubble customerName={customerName} pageName={pageName} />}
             <MessageContent m={m} out={out} />
           </div>
         )}
@@ -884,6 +890,52 @@ function MessageBubble({ m, onReply, onLongPress }: { m: ChatMessage; onReply?: 
       {!out && <span className="mb-0.5 text-[12px] text-gray-400">{time}</span>}
       {!out && replyButton}
     </div>
+  );
+}
+
+// กล่อง "ตอบกลับ" แบบ LINE: ชื่อคน + ข้อความต้นทาง (หรือชนิด เช่น รูปภาพ) + รูปย่อ — กดเพื่อเลื่อนไปดูข้อความต้นทาง
+function QuoteBox({
+  quote,
+  quoted,
+  out,
+  onBubble,
+  customerName,
+  pageName,
+}: {
+  quote: NonNullable<NonNullable<ChatMessage["meta"]>["replyTo"]>;
+  quoted?: ChatMessage;
+  out: boolean;
+  onBubble: boolean; // อยู่ในกรอบข้อความ (true) หรือแยกอยู่เหนือรูป/สติกเกอร์ (false)
+  customerName: string;
+  pageName: string;
+}) {
+  const name = quote.direction === "in" ? customerName : quoted?.staff_name || pageName;
+  const type = quoted?.message_type || quote.type;
+  const label = type === "text" || !TYPE_LABELS[type] ? quote.text || "[ข้อความ]" : TYPE_LABELS[type];
+  const thumb = quoted ? thumbUrl(quoted) : null;
+  const tone = onBubble
+    ? out
+      ? "bg-white/15 text-white"
+      : "bg-gray-100 text-gray-800"
+    : out
+      ? "ml-auto bg-brand-navy/10 text-gray-800"
+      : "bg-white text-gray-800 ring-1 ring-gray-100";
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        jumpToMessage(quote.id);
+      }}
+      title="กดเพื่อดูข้อความต้นทาง"
+      className={`flex w-full min-w-[160px] max-w-[260px] items-center gap-2 rounded-xl px-2.5 py-1.5 text-left hover:brightness-95 ${tone} ${onBubble ? "-mx-1 mb-1.5" : "mb-1"}`}
+    >
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[13px] font-semibold leading-snug">{name}</div>
+        <div className={`truncate text-[13px] leading-snug ${onBubble && out ? "text-white/75" : "text-gray-500"}`}>{label}</div>
+      </div>
+      {thumb && <img src={thumb} alt="" loading="lazy" className={`h-10 w-10 flex-shrink-0 rounded-md ${type === "image" && !quoted?.meta?.shopStickerId ? "object-cover" : "object-contain"}`} />}
+    </button>
   );
 }
 
