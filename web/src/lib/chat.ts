@@ -24,6 +24,7 @@ export type Conversation = {
   deal_amount: number | null;
   deal_outcome: "won" | "lost" | null;
   deal_note: string | null;
+  customer_read_at?: string | null; // ลูกค้าอ่านถึงเวลานี้ (Messenger/IG เท่านั้น)
   customer_phone: string | null;
   customer_address: string | null;
   customer_note: string | null;

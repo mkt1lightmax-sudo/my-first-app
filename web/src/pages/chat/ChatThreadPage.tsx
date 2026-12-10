@@ -25,6 +25,14 @@ export default function ChatThreadPage() {
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
+  // ข้อความของเราอันล่าสุดที่ลูกค้าอ่านแล้ว → ขึ้น "อ่านแล้ว" ใต้อันนั้นอันเดียว (แบบ LINE)
+  const readUpToId = useMemo(() => {
+    const at = conversation?.customer_read_at ? new Date(conversation.customer_read_at).getTime() : 0;
+    if (!at) return null;
+    let id: number | null = null;
+    for (const m of messages) if (m.direction === "out" && new Date(m.created_at).getTime() <= at + 1000) id = m.id;
+    return id;
+  }, [messages, conversation?.customer_read_at]);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [pending, setPending] = useState<PreparedImage[]>([]);
@@ -432,6 +440,7 @@ export default function ChatThreadPage() {
               <MessageBubble
                 m={m}
                 quoted={m.meta?.replyTo ? byId.get(m.meta.replyTo.id) : undefined}
+                read={m.id === readUpToId}
                 customerName={conversation?.display_name || "ลูกค้า"}
                 pageName={conversation?.account_name || "ร้าน"}
                 onLongPress={(rect) => setActionFor({ m, rect })}
@@ -805,6 +814,7 @@ function jumpToMessage(id: number) {
 function MessageBubble({
   m,
   quoted,
+  read,
   customerName,
   pageName,
   onReply,
@@ -812,6 +822,7 @@ function MessageBubble({
 }: {
   m: ChatMessage;
   quoted?: ChatMessage;
+  read?: boolean;
   customerName: string;
   pageName: string;
   onReply?: () => void;
@@ -859,7 +870,12 @@ function MessageBubble({
   return (
     <div className={`group mb-1.5 flex items-end gap-1.5 ${out ? "justify-end" : "justify-start"}`}>
       {out && replyButton}
-      {out && <span className="mb-0.5 text-[12px] text-gray-400">{time}</span>}
+      {out && (
+        <span className="mb-0.5 text-right text-[12px] leading-tight text-gray-400">
+          {read && <span className="block text-brand-navy/70">อ่านแล้ว</span>}
+          {time}
+        </span>
+      )}
       <div
         className="max-w-[78%] [-webkit-touch-callout:none] select-none md:select-text"
         // คอม: คลิกขวาที่ข้อความ = แถบเมนู ตอบกลับ / คัดลอก (มือถือบางรุ่นก็ส่ง contextmenu ตอนกดค้าง)

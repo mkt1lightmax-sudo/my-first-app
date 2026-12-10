@@ -227,6 +227,22 @@ router.post("/meta/webhook", async (req, res) => {
 });
 
 async function handleMetaEvent(account, event) {
+  // ลูกค้าอ่านข้อความแล้ว — Messenger ส่ง watermark (อ่านถึงเวลานี้), IG ส่ง mid ของข้อความที่อ่าน
+  if (event.read && event.sender?.id) {
+    let readAt = event.read.watermark ? new Date(Number(event.read.watermark)) : null;
+    if (!readAt && event.read.mid) {
+      const r = await query("SELECT created_at FROM chat_messages WHERE external_message_id = $1", [String(event.read.mid)]);
+      readAt = r.rows[0]?.created_at || new Date(event.timestamp || Date.now());
+    }
+    if (readAt) {
+      await query(
+        `UPDATE chat_conversations SET customer_read_at = GREATEST(COALESCE(customer_read_at, $3), $3)
+         WHERE account_id = $1 AND external_user_id = $2`,
+        [account.id, String(event.sender.id), readAt]
+      );
+    }
+    return;
+  }
   const message = event.message;
   if (!message || !message.mid) return;
   // is_echo = ข้อความที่เพจส่งออกไป (จากแอปเรา หรือจาก Meta Business Suite) — ลูกค้าคือฝั่งผู้รับ
@@ -442,7 +458,7 @@ const CONVO_COLUMNS = `c.id, c.channel, c.account_id, a.name AS account_name, c.
   c.status, c.closed_at, cs.name AS closed_by_name, c.is_spam, (f.staff_id IS NOT NULL) AS followed,
   c.assigned_staff_id, s.name AS assigned_staff_name, c.tags,
   c.ticket_seq, d.amount::float AS deal_amount, d.outcome AS deal_outcome, d.note AS deal_note,
-  c.customer_phone, c.customer_address, c.customer_note, c.customer_line_id, c.customer_info_updated_at,
+  c.customer_read_at, c.customer_phone, c.customer_address, c.customer_note, c.customer_line_id, c.customer_info_updated_at,
   (SELECT name FROM staff WHERE id = c.customer_info_updated_by) AS customer_info_updated_by_name`;
 
 function selectConvo(id, staffId) {
