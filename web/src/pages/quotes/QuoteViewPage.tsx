@@ -4,6 +4,7 @@ import { useAuth } from "../../context/AuthContext";
 import { can, isOwner } from "../../lib/permissions";
 import { api, ApiError } from "../../lib/api";
 import { baht, QUOTE_STATUSES, QUOTE_STATUS_LABELS, QUOTE_STATUS_STYLES, thaiDate, type QuoteRow, type QuoteStatus } from "../../lib/quotes";
+import { isStaleBuildError, showUpdateBanner, STALE_MSG } from "../../lib/staleBuild";
 import { isIOS, makePdf, saveBlob, sharePdf, PAPER_CSS, paperHtml, printPaper, type PaperImages } from "../../lib/quotePaper";
 import SignaturePad from "./SignaturePad";
 
@@ -125,6 +126,11 @@ export default function QuoteViewPage() {
       if (isIOS()) setPdfReady(blob);
       else saveBlob(blob, fileName);
     } catch (e) {
+      if (isStaleBuildError(e)) {
+        showUpdateBanner();
+        setMsg(STALE_MSG);
+        return;
+      }
       const why = e instanceof Error && e.message ? ` (${e.message.slice(0, 120)})` : "";
       setMsg(`สร้าง PDF ไม่สำเร็จ${why} — ใช้ปุ่ม "พิมพ์" แล้วเลือกบันทึกเป็น PDF แทนได้`);
     } finally {
