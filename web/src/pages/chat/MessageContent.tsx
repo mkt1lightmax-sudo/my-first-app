@@ -27,7 +27,7 @@ export function isBareMedia(m: ChatMessage) {
 export default function MessageContent({ m, out }: { m: ChatMessage; out: boolean }) {
   // สติกเกอร์ร้าน — แสดงขนาดสติกเกอร์ (ข้อความเก่าบางอันบันทึกเป็น "image")
   if (m.meta?.shopStickerId && m.meta?.url) {
-    return <img src={m.meta.url} alt="สติกเกอร์" loading="lazy" className="h-28 w-28 object-contain" />;
+    return <img src={m.meta.url} alt="สติกเกอร์" loading="lazy" className="h-36 w-36 object-contain" />;
   }
   switch (m.message_type) {
     case "image":
@@ -36,7 +36,7 @@ export default function MessageContent({ m, out }: { m: ChatMessage; out: boolea
     case "sticker": {
       const src = lineStickerUrl(m) || m.meta?.url;
       if (!src) return <span>{m.text}</span>;
-      return <img src={src} alt="สติกเกอร์" loading="lazy" className="h-28 w-28 object-contain" />;
+      return <img src={src} alt="สติกเกอร์" loading="lazy" className="h-36 w-36 object-contain" />;
     }
 
     case "video":
