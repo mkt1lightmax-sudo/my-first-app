@@ -130,7 +130,7 @@ export function paperHtml(q: QuoteData & { sig?: Sigs }, docNo: string | null, i
     : "<div></div>";
   const loan = q.payMode === "loan";
   const payRows =
-    `<div class="mode"><span>วิธีชำระเงิน</span><b>${loan ? "กู้ธนาคาร" : "เงินสด"}</b></div>` +
+    `<div class="mode"><span>วิธีชำระเงิน</span><b>${loan ? `กู้ธนาคาร${q.loanBankLabel ? ` (${esc(q.loanBankLabel)})` : ""}` : "เงินสด"}</b></div>` +
     (loan
       ? `<div class="full">${esc(q.loanText || "ชำระโดยสินเชื่อธนาคาร ตามเงื่อนไขของธนาคารผู้อนุมัติ")}</div>`
       : '<div class="inst">' +

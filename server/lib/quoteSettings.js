@@ -16,6 +16,12 @@ const id = (v, fallback) => (typeof v === "string" && /^[a-z0-9_-]{1,20}$/i.test
 class SettingsError extends Error {}
 
 // ตรวจ + จัดรูปข้อมูลก่อนบันทึก (ปลอดภัยแม้ส่งข้อมูลแปลกมา)
+const LOAN_BANKS = [
+  ["baac", "ธ.ก.ส."],
+  ["ghb", "ธอส."],
+  ["gsb", "ออมสิน"],
+];
+
 function normalize(input) {
   const s = input && typeof input === "object" ? input : {};
   const c = s.company || {};
@@ -68,6 +74,11 @@ function normalize(input) {
       web: str(c.web, 120),
     },
     bank: { name: str(b.name, 80), account: str(b.account, 200), number: str(b.number, 40) },
+    // บัญชีสำหรับลูกค้ากู้ธนาคาร (เลือกในใบเสนอราคา) — ธนาคารคงที่ 3 แห่ง
+    loanBanks: LOAN_BANKS.map(([id, label]) => {
+      const x = (Array.isArray(s.loanBanks) ? s.loanBanks : []).find((v) => v && v.id === id) || {};
+      return { id, label, name: str(x.name, 120), account: str(x.account, 200), number: str(x.number, 40) };
+    }),
     defaults: {
       vat: num(d.vat ?? 7, 0, 30),
       validDays: Math.round(num(d.validDays ?? 30, 0, 365)),
@@ -84,7 +95,10 @@ function normalize(input) {
 
 async function load() {
   const r = await query("SELECT value, updated_at FROM app_settings WHERE key = $1", [KEY]);
-  return r.rows[0] ? { settings: r.rows[0].value, updatedAt: r.rows[0].updated_at } : { settings: null, updatedAt: null };
+  if (!r.rows[0]) return { settings: null, updatedAt: null };
+  const settings = r.rows[0].value;
+  if (!Array.isArray(settings.loanBanks)) settings.loanBanks = normalize(settings).loanBanks; // ตั้งค่าเก่าก่อนมีช่องนี้
+  return { settings, updatedAt: r.rows[0].updated_at };
 }
 
 async function save(input) {

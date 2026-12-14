@@ -13,6 +13,7 @@ type Cat = { id: string; name: string; unit: string; price: number; perPanel: 0 
 type Settings = {
   company: { name: string; taxId: string; address: string; phone: string; line: string; email: string; web: string };
   bank: { name: string; account: string; number: string };
+  loanBanks?: { id: string; label: string; name: string; account: string; number: string }[];
   defaults: { vat: number; validDays: number };
   branches: { code: string; name: string }[];
   packages: Pkg[];
@@ -156,6 +157,23 @@ export default function QuoteSettingsPage() {
               <Field label="เลขที่บัญชี">
                 <input className={input} value={s.bank.number} onChange={(e) => update((d) => void (d.bank.number = e.target.value))} />
               </Field>
+            </Card>
+            <Card title="บัญชีสำหรับลูกค้ากู้ธนาคาร">
+              <p className="mb-2 text-xs text-gray-500">ใบเสนอราคาแบบ "สินเชื่อธนาคาร" จะแสดงบัญชีของธนาคารที่เลือก — เว้นว่างไว้ = ไม่แสดงช่องทางชำระเงิน</p>
+              {(s.loanBanks || []).map((b, i) => (
+                <div key={b.id} className="mb-3 rounded-xl bg-gray-50 p-3 last:mb-0">
+                  <div className="mb-2 text-sm font-semibold text-gray-800">{b.label}</div>
+                  <Field label="ชื่อธนาคาร / สาขา">
+                    <input className={input} value={b.name} placeholder={`${b.label} สาขา...`} onChange={(e) => update((d) => void (d.loanBanks![i].name = e.target.value))} />
+                  </Field>
+                  <Field label="ชื่อบัญชี">
+                    <input className={input} value={b.account} onChange={(e) => update((d) => void (d.loanBanks![i].account = e.target.value))} />
+                  </Field>
+                  <Field label="เลขที่บัญชี">
+                    <input className={input} value={b.number} onChange={(e) => update((d) => void (d.loanBanks![i].number = e.target.value))} />
+                  </Field>
+                </div>
+              ))}
             </Card>
             <Card title="ค่าเริ่มต้น">
               <div className="grid grid-cols-2 gap-2">

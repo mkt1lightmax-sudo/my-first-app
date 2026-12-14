@@ -197,6 +197,17 @@ function buildQuote(input, settings, opts = {}) {
   if (!main.length) throw new QuoteError("กรุณาเลือกแพ็กเกจอย่างน้อย 1 รายการ");
 
   const payMode = q.payMode === "loan" ? "loan" : "cash";
+  // กู้ธนาคาร: เลือกธนาคาร → ใช้เลขบัญชีของธนาคารนั้น / เงินสด: บัญชีหลัก
+  const lb = payMode === "loan" ? (settings.loanBanks || []).find((b) => b.id === q.loanBank) : null;
+  const loanBank = lb ? lb.id : "";
+  const sameBank = keep && (keep.payMode || "cash") === payMode && (keep.loanBank || "") === loanBank;
+  const bank = sameBank && keep.bank
+    ? keep.bank
+    : lb
+      ? { name: lb.name || lb.label, account: lb.number ? lb.account : "", number: lb.number }
+      : payMode === "loan"
+        ? { name: "", account: "", number: "" }
+        : settings.bank;
   const doc = {
     issueDate,
     acceptDate: isDate(q.acceptDate) ? q.acceptDate : "",
@@ -210,12 +221,13 @@ function buildQuote(input, settings, opts = {}) {
     priceMode,
     payMode,
     loanText: payMode === "loan" ? str(q.loanText, 300) : "",
+    ...(loanBank ? { loanBank, loanBankLabel: lb.label } : {}),
     billDisc,
     vat,
     notes,
     // สำเนา ณ วันสร้าง — แก้การตั้งค่าทีหลังไม่กระทบใบเก่า
     company: keep?.company || settings.company,
-    bank: keep?.bank || settings.bank,
+    bank,
   };
   doc.totals = computeTotals(doc);
   if (doc.totals.net < 0) throw new QuoteError("ส่วนลดเกินยอดรวม — ยอดติดลบไม่ได้");
@@ -245,6 +257,7 @@ function sigHash(q) {
     Number(q.vat) || 0,
     q.priceMode || "ex",
     q.payMode || "cash",
+    ...(q.loanBank ? [q.loanBank] : []),
     (q.notes || []).slice(),
   ];
   return crypto.createHash("sha256").update(JSON.stringify(payload)).digest("hex").slice(0, 32);

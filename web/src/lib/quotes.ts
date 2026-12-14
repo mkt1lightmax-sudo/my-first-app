@@ -5,12 +5,15 @@ export type Cat = { id: string; name: string; unit: string; price: number; perPa
 export type QuoteSettings = {
   company: { name: string; taxId: string; address: string; phone: string; line: string; email: string; web: string };
   bank: { name: string; account: string; number: string };
+  loanBanks?: LoanBank[];
   defaults: { vat: number; validDays: number };
   branches: { code: string; name: string }[];
   packages: Pkg[];
   catalog: Cat[];
   notes: string[];
 };
+
+export type LoanBank = { id: string; label: string; name: string; account: string; number: string };
 
 export type Line = {
   desc: string;
@@ -40,6 +43,8 @@ export type QuoteData = {
   priceMode: "ex" | "inc";
   payMode: "cash" | "loan";
   loanText: string;
+  loanBank?: string; // ธนาคารที่ลูกค้ากู้ (baac / ghb / gsb)
+  loanBankLabel?: string;
   billDisc: number;
   vat: number;
   notes: string[];

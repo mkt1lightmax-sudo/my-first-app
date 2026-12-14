@@ -574,7 +574,16 @@ export default function QuoteFormPage() {
           <button type="button" className={chip(q.payMode === "cash")} onClick={() => update((d) => void (d.payMode = "cash"))}>
             เงินสด 3 งวด
           </button>
-          <button type="button" className={chip(q.payMode === "loan")} onClick={() => update((d) => void (d.payMode = "loan"))}>
+          <button
+            type="button"
+            className={chip(q.payMode === "loan")}
+            onClick={() =>
+              update((d) => {
+                d.payMode = "loan";
+                if (!d.loanBank) d.loanBank = settings?.loanBanks?.[0]?.id;
+              })
+            }
+          >
             สินเชื่อธนาคาร
           </button>
         </div>
@@ -588,7 +597,27 @@ export default function QuoteFormPage() {
             ))}
           </div>
         ) : (
-          <input className={`${input} mt-3`} value={q.loanText} maxLength={300} onChange={(e) => update((d) => void (d.loanText = e.target.value))} />
+          <div className="mt-3">
+            <div className="flex flex-wrap gap-2">
+              {(settings?.loanBanks || []).map((b) => (
+                <button key={b.id} type="button" className={chip(q.loanBank === b.id)} onClick={() => update((d) => void (d.loanBank = b.id))}>
+                  {b.label}
+                </button>
+              ))}
+            </div>
+            {(() => {
+              const b = settings?.loanBanks?.find((x) => x.id === q.loanBank);
+              if (!b) return null;
+              return b.number ? (
+                <p className="mt-2 text-xs text-gray-500">
+                  ในใบจะแสดงบัญชี {b.name || b.label} เลขที่ {b.number}
+                </p>
+              ) : (
+                <p className="mt-2 text-xs text-amber-700">ยังไม่ได้ใส่เลขบัญชี {b.label} — ในใบจะไม่แสดงช่องทางชำระเงิน (เจ้าของใส่ได้ที่ตั้งค่าใบเสนอราคา)</p>
+              );
+            })()}
+            <input className={`${input} mt-3`} value={q.loanText} maxLength={300} onChange={(e) => update((d) => void (d.loanText = e.target.value))} />
+          </div>
         )}
       </section>
 
