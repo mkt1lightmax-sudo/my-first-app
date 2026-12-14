@@ -203,8 +203,8 @@ function buildQuote(input, settings, opts = {}) {
   const sameBank = keep && (keep.payMode || "cash") === payMode && (keep.loanBank || "") === loanBank;
   const bank = sameBank && keep.bank
     ? keep.bank
-    : lb
-      ? { name: lb.name || lb.label, account: lb.number ? lb.account : "", number: lb.number }
+    : lb && lb.number
+      ? { name: lb.name || lb.label, account: lb.account, number: lb.number }
       : payMode === "loan"
         ? { name: "", account: "", number: "" }
         : settings.bank;
