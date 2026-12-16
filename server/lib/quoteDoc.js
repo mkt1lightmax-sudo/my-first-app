@@ -166,6 +166,7 @@ function buildQuote(input, settings, opts = {}) {
       const p = pkgById.get(l.pkgId);
       if (prev) main.push({ ...prev, qty: 1 });
       else if (p && p.price > 0) main.push(packageLine(p, 1));
+      else if (p) throw new QuoteError(`แพ็กเกจ "${p.name}" ยังไม่ตั้งราคา — ตั้งราคาในหน้าตั้งค่าก่อน`);
       else throw new QuoteError("แพ็กเกจที่เลือกไม่มีในการตั้งค่าแล้ว — เลือกใหม่");
     }
     const pkgLine = main.find((l) => l.pkgId);
