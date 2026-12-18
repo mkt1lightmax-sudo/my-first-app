@@ -26,6 +26,16 @@ export default function ChatThreadPage() {
   const canReply = can(me, "chat.reply");
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  // การ์ดที่ Messenger สร้างเอง (เช่น การ์ดสลิป/ขอโอนเงิน) ไม่มีข้อมูลให้แสดง — การ์ดติดกันรวมเป็นบรรทัดเดียว
+  const shown = useMemo(() => {
+    const out: { m: ChatMessage; cards: number }[] = [];
+    for (const m of messages) {
+      const last = out[out.length - 1];
+      if (isBlankCard(m) && last && isBlankCard(last.m)) last.cards++;
+      else out.push({ m, cards: isBlankCard(m) ? 1 : 0 });
+    }
+    return out;
+  }, [messages]);
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
   // ข้อความของเราอันล่าสุดที่ลูกค้าอ่านแล้ว → ขึ้น "อ่านแล้ว" ใต้อันนั้นอันเดียว (แบบ LINE)
   const readUpToId = useMemo(() => {
@@ -457,12 +467,18 @@ export default function ChatThreadPage() {
         className="flex-1 overflow-y-auto overscroll-contain px-3 py-4"
       >
         <div ref={contentRef}>
-        {messages.map((m, i) => {
-          const prev = messages[i - 1];
+        {shown.map(({ m, cards }, i) => {
+          const prev = shown[i - 1]?.m;
           const newDay = !prev || new Date(prev.created_at).toDateString() !== new Date(m.created_at).toDateString();
           return (
             <div key={m.id} id={`msg-${m.id}`} className="rounded-2xl transition-colors duration-700">
               {newDay && <DateDivider iso={m.created_at} />}
+              {cards > 0 ? (
+                <p className="my-2 text-center text-xs text-gray-400">
+                  💳 Messenger สร้างการ์ดอัตโนมัติ{cards > 1 ? ` ${cards} ใบ` : ""} ·{" "}
+                  {new Date(m.created_at).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })}
+                </p>
+              ) : (
               <MessageBubble
                 m={m}
                 quoted={m.meta?.replyTo ? byId.get(m.meta.replyTo.id) : undefined}
@@ -479,6 +495,7 @@ export default function ChatThreadPage() {
                     : undefined
                 }
               />
+              )}
             </div>
           );
         })}
@@ -1040,4 +1057,9 @@ function MenuItem({ onClick, danger, children }: { onClick: () => void; danger?:
       {children}
     </button>
   );
+}
+
+// การ์ด/เทมเพลตที่ไม่มีชื่อหรือลิงก์ (Messenger ไม่ส่งรายละเอียดมา) — แสดงเป็นบรรทัดสีเทาแทนกล่อง "[template]"
+function isBlankCard(m: ChatMessage) {
+  return m.message_type === "template" && !m.meta?.title && !m.meta?.url;
 }
