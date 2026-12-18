@@ -1,7 +1,7 @@
 // สร้าง/ตรวจข้อมูลใบเสนอราคาก่อนบันทึก — เซิร์ฟเวอร์เป็นคนตัดสินเสมอ (ไม่เชื่อตัวเลขจากหน้าเว็บ)
 // เซล: ราคา/ข้อความดึงจากการตั้งค่า, ใส่ส่วนลดไม่ได้, VAT/หมายเหตุใช้ค่ากลาง, ราคาแบบก่อน VAT เท่านั้น
 const crypto = require("crypto");
-const { computeTotals, r2 } = require("./quoteCalc");
+const { computeTotals, r2, isPpsSmall, notesFor } = require("./quoteCalc");
 
 class QuoteError extends Error {}
 
@@ -191,7 +191,6 @@ function buildQuote(input, settings, opts = {}) {
       billDisc = Number(keep.billDisc) || 0;
       vat = Number.isFinite(Number(keep.vat)) ? Number(keep.vat) : vat;
       priceMode = keep.priceMode === "inc" ? "inc" : "ex";
-      if (Array.isArray(keep.notes)) notes = keep.notes;
       if (Number.isFinite(Number(keep.validDays))) validDays = Number(keep.validDays);
     }
   }
@@ -200,6 +199,11 @@ function buildQuote(input, settings, opts = {}) {
   // ขนาดระบบของแพ็กเกจหลัก — ใช้กับเงื่อนไขโครงการโซลาร์ภาคประชาชน (เก็บไว้ในใบ ไม่ตามการตั้งค่าที่แก้ทีหลัง)
   const mainPkgLine = main.find((l) => l.pkgId);
   const systemKw = mainPkgLine ? Number(pkgById.get(mainPkgLine.pkgId)?.kw ?? keep?.systemKw) || 0 : 0;
+  if (!full) {
+    // หมายเหตุตามขนาดระบบ — แก้ใบเดิมที่ขนาดยังกลุ่มเดียวกัน คงหมายเหตุเดิมของใบไว้
+    const sameSize = keep && Array.isArray(keep.notes) && isPpsSmall(keep) === isPpsSmall({ systemKw });
+    notes = sameSize ? keep.notes : notesFor(settings, systemKw);
+  }
   const payMode = q.payMode === "loan" ? "loan" : "cash";
   // กู้ธนาคาร: เลือกธนาคาร → ใช้เลขบัญชีของธนาคารนั้น / เงินสด: บัญชีหลัก
   const lb = payMode === "loan" ? (settings.loanBanks || []).find((b) => b.id === q.loanBank) : null;

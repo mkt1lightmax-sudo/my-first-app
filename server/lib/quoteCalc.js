@@ -91,4 +91,8 @@ function bahtText(amount) {
   return neg + b + (satang ? readInt(satang) + "สตางค์" : "ถ้วน");
 }
 
-module.exports = { computeTotals, lineAmount, bahtText, r2 };
+// หมายเหตุที่ใช้กับใบ: ระบบ 3–4.99 kW ใช้ชุด notesSmall (ถ้าตั้งไว้) นอกนั้นใช้ชุดหลัก
+const notesFor = (settings, kw) =>
+  isPpsSmall({ systemKw: kw }) && Array.isArray(settings.notesSmall) && settings.notesSmall.length ? settings.notesSmall : settings.notes;
+
+module.exports = { computeTotals, lineAmount, bahtText, r2, isPpsSmall, notesFor };

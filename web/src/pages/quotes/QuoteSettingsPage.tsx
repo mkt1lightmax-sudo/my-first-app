@@ -19,6 +19,7 @@ type Settings = {
   packages: Pkg[];
   catalog: Cat[];
   notes: string[];
+  notesSmall?: string[];
 };
 type StaffRow = { id: number; name: string; role: string; is_owner: boolean; quote_branch: string | null };
 
@@ -306,15 +307,26 @@ export default function QuoteSettingsPage() {
         )}
 
         {tab === "notes" && (
-          <Card title="หมายเหตุและเงื่อนไข (ค่าเริ่มต้นของทุกใบ)">
-            <p className="text-xs text-gray-500">หนึ่งบรรทัด = หนึ่งข้อ · ขึ้นต้นด้วยเว้นวรรค = ข้อย่อย</p>
-            <textarea
-              rows={22}
-              className={`${input} font-mono text-xs leading-relaxed`}
-              value={s.notes.join("\n")}
-              onChange={(e) => update((d) => void (d.notes = e.target.value.split("\n")))}
-            />
-          </Card>
+          <>
+            <Card title="หมายเหตุ ระบบ 5 kW ขึ้นไป (ค่าเริ่มต้น)">
+              <p className="text-xs text-gray-500">หนึ่งบรรทัด = หนึ่งข้อ · ขึ้นต้นด้วยเว้นวรรค = ข้อย่อย</p>
+              <textarea
+                rows={22}
+                className={`${input} font-mono text-xs leading-relaxed`}
+                value={s.notes.join("\n")}
+                onChange={(e) => update((d) => void (d.notes = e.target.value.split("\n")))}
+              />
+            </Card>
+            <Card title="หมายเหตุ ระบบ 3–4.99 kW (โครงการโซลาร์ภาคประชาชน)">
+              <p className="text-xs text-gray-500">ใบที่เลือกแพ็กเกจ 3–4.99 kW จะใช้ชุดนี้ให้เอง · ปล่อยว่าง = ใช้ชุดด้านบน</p>
+              <textarea
+                rows={22}
+                className={`${input} font-mono text-xs leading-relaxed`}
+                value={(s.notesSmall || []).join("\n")}
+                onChange={(e) => update((d) => void (d.notesSmall = e.target.value.split("\n")))}
+              />
+            </Card>
+          </>
         )}
 
         {tab === "branches" && (

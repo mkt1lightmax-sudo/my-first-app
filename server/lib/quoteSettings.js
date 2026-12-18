@@ -86,11 +86,17 @@ function normalize(input) {
     branches,
     packages,
     catalog,
-    notes: (Array.isArray(s.notes) ? s.notes : [])
-      .slice(0, LIMITS.notes)
-      .map((n) => (typeof n === "string" ? n.replace(/\s+$/, "").slice(0, 1000) : ""))
-      .filter((n) => n.trim()),
+    notes: cleanNotes(s.notes),
+    // หมายเหตุชุดระบบ 3–4.99 kW (โครงการโซลาร์ภาคประชาชน) — ว่าง = ใช้ชุดหลัก
+    notesSmall: cleanNotes(s.notesSmall),
   };
+}
+
+function cleanNotes(arr) {
+  return (Array.isArray(arr) ? arr : [])
+    .slice(0, LIMITS.notes)
+    .map((n) => (typeof n === "string" ? n.replace(/\s+$/, "").slice(0, 1000) : ""))
+    .filter((n) => n.trim());
 }
 
 async function load() {

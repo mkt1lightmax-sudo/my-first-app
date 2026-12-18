@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import { can } from "../../lib/permissions";
@@ -14,6 +14,7 @@ import {
   formatTaxId,
   formatThaiPhone,
   lineAmount,
+  notesFor,
   packageLine,
   type Line,
   type Pkg,
@@ -114,7 +115,7 @@ export default function QuoteFormPage() {
           } else {
             // คัดลอก: วันที่ใหม่ เงื่อนไขปัจจุบัน
             data.issueDate = bangkokToday();
-            data.notes = st.settings.notes;
+            data.notes = notesFor(st.settings, st.settings.packages.find((p) => p.id === d.main?.[0]?.pkgId)?.kw ?? d.systemKw);
             data.priceMode = "ex";
             delete data.company;
             delete data.bank;
@@ -157,6 +158,27 @@ export default function QuoteFormPage() {
 
   const pkgs = useMemo(() => settings?.packages ?? [], [settings]);
   const selectedPkg: Pkg | null = useMemo(() => pkgs.find((p) => p.id === q?.main[0]?.pkgId) ?? null, [pkgs, q]);
+  // เปลี่ยนขนาดระบบ (3 kW ↔ 5 kW ขึ้นไป) → สลับหมายเหตุเป็นชุดของขนาดนั้น
+  // ถ้าหมายเหตุในใบถูกแก้เองแล้ว (ไม่ตรงกับชุดไหนเลย) จะไม่ทับ
+  const lastPkg = useRef<string | null>(null); // null = ยังไม่โหลดใบ
+  useEffect(() => {
+    if (!q || !settings) return;
+    const key = selectedPkg?.id ?? "";
+    // ตอนเปิดใบ (ใบเดิม/ใบใหม่) แค่จำแพ็กเกจไว้ ไม่เปลี่ยนหมายเหตุ — ใบเก่าคงหมายเหตุเดิม
+    if (lastPkg.current === null || key === lastPkg.current) {
+      lastPkg.current = key;
+      return;
+    }
+    lastPkg.current = key;
+    if (!selectedPkg) return;
+    const want = notesFor(settings, Number(selectedPkg.kw));
+    const norm = (t: string) => t.split("\n").map((l) => l.replace(/\s+$/, "")).filter((l) => l.trim()).join("\n");
+    const cur = norm(notesText);
+    if (cur === norm(want.join("\n"))) return;
+    const defaults = [settings.notes, settings.notesSmall || []].map((n) => norm(n.join("\n")));
+    if (defaults.includes(cur)) setNotesText(want.join("\n"));
+  }, [selectedPkg?.id, !!q]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const totals = useMemo(() => (q ? computeTotals({ ...q, systemKw: selectedPkg ? Number(selectedPkg.kw) : q.systemKw }) : null), [q, selectedPkg]);
 
   if (!can(staff, "quotes.create")) return <Navigate to="/" replace />;

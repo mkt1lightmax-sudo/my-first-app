@@ -11,6 +11,7 @@ export type QuoteSettings = {
   packages: Pkg[];
   catalog: Cat[];
   notes: string[];
+  notesSmall?: string[]; // หมายเหตุชุดระบบ 3–4.99 kW (ว่าง = ใช้ชุดหลัก)
 };
 
 export type LoanBank = { id: string; label: string; name: string; account: string; number: string };
@@ -118,6 +119,9 @@ export const lineAmount = (l: Line) => r2((Number(l.qty) || 0) * (Number(l.price
 const PPS_MAX = 75000;
 const PPS_DEPOSIT = 1000;
 export const isPpsSmall = (q: { systemKw?: number }) => Number(q.systemKw) >= 3 && Number(q.systemKw) < 5;
+// หมายเหตุที่ใช้กับใบตามขนาดระบบ (ตรงกับฝั่ง server)
+export const notesFor = (s: Pick<QuoteSettings, "notes" | "notesSmall">, kw?: number) =>
+  isPpsSmall({ systemKw: kw }) && s.notesSmall?.length ? s.notesSmall : s.notes;
 function ppsInstallments(total: number): Totals["installments"] {
   const gov = r2(Math.min(total, PPS_MAX));
   const rest = r2(total - gov - PPS_DEPOSIT);
