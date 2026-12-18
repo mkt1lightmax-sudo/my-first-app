@@ -133,7 +133,13 @@ export function paperHtml(q: QuoteData & { sig?: Sigs }, docNo: string | null, i
     `<div class="mode"><span>วิธีชำระเงิน</span><b>${loan ? `กู้ธนาคาร${q.loanBankLabel ? ` (${esc(q.loanBankLabel)})` : ""}` : "เงินสด"}</b></div>` +
     (loan
       ? `<div class="full">${esc(q.loanText || "ชำระโดยสินเชื่อธนาคาร ตามเงื่อนไขของธนาคารผู้อนุมัติ")}</div>`
-      : '<div class="inst">' +
+      : c.installments[0]?.head
+        ? '<div class="inst">' +
+          c.installments
+            .map((it) => `<div class="ic"><div class="il">${esc(it.head)}</div><div class="id">${esc(it.sub || "")}</div><div class="ia">${fmt(it.amount)}</div></div>`)
+            .join("") +
+          "</div>"
+        : '<div class="inst">' +
         (
           [
             ["1", "ตกลงใช้บริการ", 30],

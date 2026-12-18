@@ -43,6 +43,7 @@ export type QuoteData = {
   priceMode: "ex" | "inc";
   payMode: "cash" | "loan";
   loanText: string;
+  systemKw?: number; // ขนาดระบบของแพ็กเกจหลัก (โครงการโซลาร์ภาคประชาชน 3–4.99 kWp)
   loanBank?: string; // ธนาคารที่ลูกค้ากู้ (baac / ghb / gsb)
   loanBankLabel?: string;
   billDisc: number;
@@ -106,14 +107,32 @@ export type Totals = {
   vat: number;
   total: number;
   payable: number;
-  installments: { label: string; amount: number }[];
+  installments: { label: string; amount: number; head?: string; sub?: string }[];
   words: string;
 };
 
 const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 export const lineAmount = (l: Line) => r2((Number(l.qty) || 0) * (Number(l.price) || 0) - (Number(l.disc) || 0));
 
-export function computeTotals(q: Pick<QuoteData, "main" | "opts" | "billDisc" | "vat" | "priceMode" | "payMode">): Totals {
+// โครงการโซลาร์ภาคประชาชน (สำเนาของ server/lib/quoteCalc.js)
+const PPS_MAX = 75000;
+const PPS_DEPOSIT = 1000;
+export const isPpsSmall = (q: { systemKw?: number }) => Number(q.systemKw) >= 3 && Number(q.systemKw) < 5;
+function ppsInstallments(total: number): Totals["installments"] {
+  const gov = r2(Math.min(total, PPS_MAX));
+  const rest = r2(total - gov - PPS_DEPOSIT);
+  const end =
+    rest >= 0
+      ? { label: "ชำระส่วนที่เกินเงินสนับสนุน เมื่อติดตั้งเสร็จ", head: "ติดตั้งเสร็จ", sub: "ชำระส่วนที่เกินเงินสนับสนุน", amount: rest }
+      : { label: "คืนมัดจำให้ลูกค้า เมื่อติดตั้งเสร็จ", head: "ติดตั้งเสร็จ", sub: "คืนมัดจำให้ลูกค้า", amount: r2(-rest) };
+  return [
+    { label: "มัดจำจองสิทธิ์ เมื่อตกลงใช้บริการ", head: "มัดจำจองสิทธิ์", sub: "เมื่อตกลงใช้บริการ", amount: PPS_DEPOSIT },
+    end,
+    { label: "เงินสนับสนุนจากภาครัฐ (ภาครัฐจ่ายให้บริษัทฯ)", head: "ภาครัฐจ่าย", sub: "เงินสนับสนุนโครงการโซลาร์ภาคประชาชน", amount: gov },
+  ];
+}
+
+export function computeTotals(q: Pick<QuoteData, "main" | "opts" | "billDisc" | "vat" | "priceMode" | "payMode" | "systemKw">): Totals {
   const subMain = r2(q.main.reduce((s, l) => s + lineAmount(l), 0));
   const subOpt = r2(q.opts.filter((l) => Number(l.inc) === 1).reduce((s, l) => s + lineAmount(l), 0));
   const gross = r2(subMain + subOpt);
@@ -130,7 +149,8 @@ export function computeTotals(q: Pick<QuoteData, "main" | "opts" | "billDisc" | 
   }
   const total = r2(base + vat);
   let installments: Totals["installments"] = [];
-  if (q.payMode !== "loan") {
+  if (q.payMode !== "loan" && isPpsSmall(q)) installments = ppsInstallments(total);
+  else if (q.payMode !== "loan") {
     const first = Math.round(total * 0.3);
     installments = [
       { label: "งวดที่ 1 (30%) เมื่อตกลงใช้บริการ", amount: first },

@@ -12,6 +12,26 @@ function lineAmount(l) {
   return r2((Number(l.qty) || 0) * (Number(l.price) || 0) - (Number(l.disc) || 0));
 }
 
+// โครงการโซลาร์ภาคประชาชน: เงินสนับสนุนตามที่จ่ายจริง รายละไม่เกิน 75,000 บาท
+// ระบบ 3–4.99 kWp จ่ายเงินสด: ลูกค้าจ่ายเฉพาะส่วนที่เกินเงินสนับสนุน บริษัทฯ รอรับเงินจากภาครัฐ
+// มัดจำจองสิทธิ์ 1,000 บาท — ถ้ามีส่วนเกิน หักจากส่วนเกิน / ถ้าไม่มี คืนให้ลูกค้าเมื่อติดตั้งเสร็จ
+const PPS_MAX = 75000;
+const PPS_DEPOSIT = 1000;
+const isPpsSmall = (q) => Number(q.systemKw) >= 3 && Number(q.systemKw) < 5;
+function ppsInstallments(total) {
+  const gov = r2(Math.min(total, PPS_MAX));
+  const rest = r2(total - gov - PPS_DEPOSIT);
+  const end =
+    rest >= 0
+      ? { label: "ชำระส่วนที่เกินเงินสนับสนุน เมื่อติดตั้งเสร็จ", head: "ติดตั้งเสร็จ", sub: "ชำระส่วนที่เกินเงินสนับสนุน", amount: rest }
+      : { label: "คืนมัดจำให้ลูกค้า เมื่อติดตั้งเสร็จ", head: "ติดตั้งเสร็จ", sub: "คืนมัดจำให้ลูกค้า", amount: r2(-rest) };
+  return [
+    { label: "มัดจำจองสิทธิ์ เมื่อตกลงใช้บริการ", head: "มัดจำจองสิทธิ์", sub: "เมื่อตกลงใช้บริการ", amount: PPS_DEPOSIT },
+    end,
+    { label: "เงินสนับสนุนจากภาครัฐ (ภาครัฐจ่ายให้บริษัทฯ)", head: "ภาครัฐจ่าย", sub: "เงินสนับสนุนโครงการโซลาร์ภาคประชาชน", amount: gov },
+  ];
+}
+
 function computeTotals(q) {
   const subMain = r2((q.main || []).reduce((s, l) => s + lineAmount(l), 0));
   const subOpt = r2((q.opts || []).filter((l) => Number(l.inc) === 1).reduce((s, l) => s + lineAmount(l), 0));
@@ -29,7 +49,8 @@ function computeTotals(q) {
   }
   const total = r2(base + vatAmt);
   let installments = [];
-  if (q.payMode !== "loan") {
+  if (q.payMode !== "loan" && isPpsSmall(q)) installments = ppsInstallments(total);
+  else if (q.payMode !== "loan") {
     const first = Math.round(total * 0.3);
     installments = [
       { label: "งวดที่ 1 (30%) เมื่อตกลงใช้บริการ", amount: first },

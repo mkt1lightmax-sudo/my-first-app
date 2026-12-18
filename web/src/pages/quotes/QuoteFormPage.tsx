@@ -157,7 +157,7 @@ export default function QuoteFormPage() {
 
   const pkgs = useMemo(() => settings?.packages ?? [], [settings]);
   const selectedPkg: Pkg | null = useMemo(() => pkgs.find((p) => p.id === q?.main[0]?.pkgId) ?? null, [pkgs, q]);
-  const totals = useMemo(() => (q ? computeTotals(q) : null), [q]);
+  const totals = useMemo(() => (q ? computeTotals({ ...q, systemKw: selectedPkg ? Number(selectedPkg.kw) : q.systemKw }) : null), [q, selectedPkg]);
 
   if (!can(staff, "quotes.create")) return <Navigate to="/" replace />;
   const phoneDigits = q ? (formatThaiPhone(q.customer.phone) || "").replace(/\D/g, "") : "";

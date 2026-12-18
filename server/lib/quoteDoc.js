@@ -197,6 +197,9 @@ function buildQuote(input, settings, opts = {}) {
   }
   if (!main.length) throw new QuoteError("กรุณาเลือกแพ็กเกจอย่างน้อย 1 รายการ");
 
+  // ขนาดระบบของแพ็กเกจหลัก — ใช้กับเงื่อนไขโครงการโซลาร์ภาคประชาชน (เก็บไว้ในใบ ไม่ตามการตั้งค่าที่แก้ทีหลัง)
+  const mainPkgLine = main.find((l) => l.pkgId);
+  const systemKw = mainPkgLine ? Number(pkgById.get(mainPkgLine.pkgId)?.kw ?? keep?.systemKw) || 0 : 0;
   const payMode = q.payMode === "loan" ? "loan" : "cash";
   // กู้ธนาคาร: เลือกธนาคาร → ใช้เลขบัญชีของธนาคารนั้น / เงินสด: บัญชีหลัก
   const lb = payMode === "loan" ? (settings.loanBanks || []).find((b) => b.id === q.loanBank) : null;
@@ -220,6 +223,7 @@ function buildQuote(input, settings, opts = {}) {
     main,
     opts: optLines,
     priceMode,
+    ...(systemKw ? { systemKw } : {}),
     payMode,
     loanText: payMode === "loan" ? str(q.loanText, 300) : "",
     ...(loanBank ? { loanBank, loanBankLabel: lb.label } : {}),
