@@ -10,6 +10,7 @@ import { can, isOwner } from "../lib/permissions";
 import { useChatUnread } from "../lib/useChatUnread";
 import { useNewVersion } from "../lib/useNewVersion";
 import NotificationSettings from "./NotificationSettings";
+import { pollWhileVisible } from "../lib/poll";
 
 const allTabs = [
   { to: "/", label: "หน้าหลัก", icon: HomeIcon, end: true },
@@ -49,8 +50,7 @@ export default function Layout() {
 
   useEffect(() => {
     loadNotifications();
-    const interval = setInterval(loadNotifications, 60000);
-    return () => clearInterval(interval);
+    return pollWhileVisible(loadNotifications, 60000);
   }, []);
 
   async function handleNotificationClick(n: Notification) {

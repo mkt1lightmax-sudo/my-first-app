@@ -18,6 +18,7 @@ import { useAuth } from "../../context/AuthContext";
 import { can, isOwner } from "../../lib/permissions";
 import FilterSheet from "./FilterSheet";
 import AssigneeList from "./AssigneeList";
+import { pollWhileVisible } from "../../lib/poll";
 
 type View = "mine" | "all" | "closed";
 
@@ -83,8 +84,7 @@ export default function ChatListPage() {
         .catch(() => setError("โหลดรายการแชทไม่สำเร็จ"));
     }
     load();
-    const interval = setInterval(load, 10000); // เช็กข้อความใหม่ทุก 10 วินาที
-    return () => clearInterval(interval);
+    return pollWhileVisible(load, 10000); // เช็กข้อความใหม่ทุก 10 วินาที (เฉพาะตอนเปิดดูหน้าจอ)
   }, [view, filters, debounced]);
 
   if (staff && !can(staff, "chat.view")) return <Navigate to="/" replace />;

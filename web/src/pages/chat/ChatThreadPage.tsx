@@ -16,6 +16,7 @@ import ForwardSheet from "./ForwardSheet";
 import { hasMedia, saveMedia, shareMedia } from "./mediaActions";
 import { BookmarkIcon, CheckCircleIcon, ChevronLeftIcon, ImageIcon, MoreIcon, SendIcon } from "../../components/icons";
 import { blobToBase64, prepareImage, type PreparedImage } from "../../lib/imageResize";
+import { pollWhileVisible } from "../../lib/poll";
 
 export default function ChatThreadPage() {
   const { id } = useParams();
@@ -77,8 +78,7 @@ export default function ChatThreadPage() {
 
   useEffect(() => {
     load();
-    const interval = setInterval(load, 5000); // เช็กข้อความใหม่ทุก 5 วินาที
-    return () => clearInterval(interval);
+    return pollWhileVisible(load, 5000); // เช็กข้อความใหม่ทุก 5 วินาที (เฉพาะตอนเปิดดูหน้าจอ)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 

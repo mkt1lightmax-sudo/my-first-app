@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { pollWhileVisible } from "./poll";
 
 const POLL_MS = 15000;
 const BASE_TITLE = "LIGHTMAX SOLAR";
@@ -69,14 +70,11 @@ export function useChatUnread(enabled: boolean) {
     }
 
     load();
-    const interval = setInterval(load, POLL_MS);
-    // กลับมาที่แท็บ/แอป → อัปเดตทันที
-    const onVisible = () => document.visibilityState === "visible" && load();
-    document.addEventListener("visibilitychange", onVisible);
+    // เช็กเฉพาะตอนเปิดดูหน้าจอ · กลับมาที่แท็บ/แอป → อัปเดตทันที
+    const stop = pollWhileVisible(load, POLL_MS);
     return () => {
       alive = false;
-      clearInterval(interval);
-      document.removeEventListener("visibilitychange", onVisible);
+      stop();
     };
   }, [enabled]);
 
