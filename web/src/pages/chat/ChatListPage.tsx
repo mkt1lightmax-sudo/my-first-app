@@ -19,6 +19,7 @@ import { can, isOwner } from "../../lib/permissions";
 import FilterSheet from "./FilterSheet";
 import AssigneeList from "./AssigneeList";
 import { pollWhileVisible } from "../../lib/poll";
+import TypingDots from "./TypingDots";
 
 type View = "mine" | "all" | "closed";
 
@@ -38,6 +39,7 @@ export default function ChatListPage() {
   const [tags, setTags] = useState<string[]>([]);
   const [accounts, setAccounts] = useState<ChatAccount[]>([]);
   const [byAssignee, setByAssignee] = useState<AssigneeCount[]>([]);
+  const [typing, setTyping] = useState<Record<number, string>>({}); // ห้องที่คนอื่นในทีมกำลังพิมพ์ตอบ
   const [unassignedCount, setUnassignedCount] = useState<{ count: number; pending: number } | null>(null);
   const [assigneeOpen, setAssigneeOpen] = useState(false);
 
@@ -73,12 +75,14 @@ export default function ChatListPage() {
           counts: ChatCounts;
           byAssignee?: AssigneeCount[];
           unassignedCount?: { count: number; pending: number } | null;
+          typing?: Record<number, string>;
         }>(`/chat/conversations?${p}`)
         .then((d) => {
           setConversations(d.conversations);
           setCounts(d.counts);
           setByAssignee(d.byAssignee ?? []);
           setUnassignedCount(d.unassignedCount ?? null);
+          setTyping(d.typing ?? {});
           setError(null);
         })
         .catch(() => setError("โหลดรายการแชทไม่สำเร็จ"));
@@ -221,7 +225,7 @@ export default function ChatListPage() {
 
       <div className="divide-y divide-gray-100 bg-white">
         {conversations?.map((c) => (
-          <ConversationRow key={c.id} c={c} />
+          <ConversationRow key={c.id} c={c} typing={typing[c.id]} />
         ))}
       </div>
 
@@ -277,7 +281,7 @@ export default function ChatListPage() {
   );
 }
 
-function ConversationRow({ c }: { c: Conversation }) {
+function ConversationRow({ c, typing }: { c: Conversation; typing?: string }) {
   const unread = c.unread_count > 0;
   return (
     <Link to={`/chat/${c.id}`} className="flex gap-3 px-4 py-3.5 transition active:bg-gray-50">
@@ -293,10 +297,17 @@ function ConversationRow({ c }: { c: Conversation }) {
           </span>
         </div>
         <div className="mt-0.5 flex items-center gap-2">
-          <p className={`min-w-0 flex-1 truncate text-sm ${unread ? "text-gray-800" : "text-gray-500"}`}>
-            {c.last_message_direction === "out" && <span className="text-gray-400">คุณ: </span>}
-            {c.last_message_preview}
-          </p>
+          {typing ? (
+            <p className="flex min-w-0 flex-1 items-center gap-1.5 text-sm text-brand-navy">
+              <TypingDots />
+              <span className="truncate">{typing} กำลังตอบ</span>
+            </p>
+          ) : (
+            <p className={`min-w-0 flex-1 truncate text-sm ${unread ? "text-gray-800" : "text-gray-500"}`}>
+              {c.last_message_direction === "out" && <span className="text-gray-400">คุณ: </span>}
+              {c.last_message_preview}
+            </p>
+          )}
           {unread && (
             <span className="flex h-5 min-w-5 flex-shrink-0 items-center justify-center rounded-full bg-brand-red px-1.5 text-[13px] font-semibold text-white">
               {c.unread_count > 99 ? "99+" : c.unread_count}

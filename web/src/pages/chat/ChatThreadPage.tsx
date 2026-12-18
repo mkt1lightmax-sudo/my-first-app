@@ -17,6 +17,7 @@ import { hasMedia, saveMedia, shareMedia } from "./mediaActions";
 import { BookmarkIcon, CheckCircleIcon, ChevronLeftIcon, ImageIcon, MoreIcon, SendIcon } from "../../components/icons";
 import { blobToBase64, prepareImage, type PreparedImage } from "../../lib/imageResize";
 import { pollWhileVisible } from "../../lib/poll";
+import TypingDots from "./TypingDots";
 
 export default function ChatThreadPage() {
   const { id } = useParams();
@@ -61,6 +62,8 @@ export default function ChatThreadPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [ticketOpen, setTicketOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [typing, setTyping] = useState<string[]>([]); // คนอื่นในทีมที่กำลังพิมพ์ตอบห้องนี้
+  const lastTypingPing = useRef(0);
   const scrollRef = useRef<HTMLDivElement>(null); // กล่องที่เลื่อนดูข้อความ
   const contentRef = useRef<HTMLDivElement>(null);
   const lastCount = useRef(0);
@@ -68,10 +71,11 @@ export default function ChatThreadPage() {
 
   function load() {
     return api
-      .get<{ ok: true; conversation: Conversation; messages: ChatMessage[] }>(`/chat/conversations/${id}/messages`)
+      .get<{ ok: true; conversation: Conversation; messages: ChatMessage[]; typing?: string[] }>(`/chat/conversations/${id}/messages`)
       .then((data) => {
         setConversation(data.conversation);
         setMessages(data.messages);
+        setTyping(data.typing ?? []);
       })
       .catch((err) => setError(err instanceof ApiError ? err.message : "โหลดแชทไม่สำเร็จ"));
   }
@@ -86,6 +90,27 @@ export default function ChatThreadPage() {
   useEffect(() => {
     lastCount.current = 0;
     stickToBottom.current = true;
+    setTyping([]);
+  }, [id]);
+
+  // บอกทีมว่าเรากำลังพิมพ์ — ส่งสัญญาณอย่างมากทุก 4 วินาที; ลบข้อความหมด/ออกจากห้อง = หยุดพิมพ์
+  function signalTyping(value: string) {
+    const now = Date.now();
+    if (value.trim()) {
+      if (now - lastTypingPing.current < 4000) return;
+      lastTypingPing.current = now;
+      api.post(`/chat/conversations/${id}/typing`, { typing: true }).catch(() => {});
+    } else if (lastTypingPing.current) {
+      lastTypingPing.current = 0;
+      api.post(`/chat/conversations/${id}/typing`, { typing: false }).catch(() => {});
+    }
+  }
+  useEffect(() => {
+    const convoId = id;
+    return () => {
+      if (lastTypingPing.current) api.post(`/chat/conversations/${convoId}/typing`, { typing: false }).catch(() => {});
+      lastTypingPing.current = 0;
+    };
   }, [id]);
 
   // เลื่อนลงล่างสุดเมื่อมีข้อความใหม่ — เลื่อนเฉพาะกล่องข้อความ ไม่ให้ทั้งหน้ากระโดด
@@ -259,6 +284,7 @@ export default function ChatThreadPage() {
       });
       setMessages((prev) => [...prev, data.message]);
       setText("");
+      lastTypingPing.current = 0; // เซิร์ฟเวอร์ลบสถานะ "กำลังพิมพ์" ให้แล้วตอนส่ง
       setReplyTo(null);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "ส่งข้อความไม่สำเร็จ");
@@ -488,6 +514,12 @@ export default function ChatThreadPage() {
         </div>
       ) : (
         <>
+        {typing.length > 0 && (
+          <div className="flex items-center gap-1.5 border-t border-gray-100 bg-white px-4 pt-1.5 text-xs text-brand-navy">
+            <TypingDots />
+            <span className="truncate">{typing.join(", ")} กำลังพิมพ์…</span>
+          </div>
+        )}
         {replyTo && (
           <div className="flex items-center gap-2 border-t border-gray-100 bg-gray-50 px-4 py-2">
             <div className="min-w-0 flex-1 border-l-2 border-brand-navy pl-2">
@@ -537,7 +569,10 @@ export default function ChatThreadPage() {
           <textarea
             ref={textRef}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              if (canReply) signalTyping(e.target.value);
+            }}
             onKeyDown={(e) => {
               // Enter = ส่ง, Shift+Enter = ขึ้นบรรทัดใหม่ (บนคอม)
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {

@@ -25,6 +25,7 @@ function visibleScope(staff, col, placeholder) {
   return can(staff, "chat.seeUnassigned") ? `(${col} IS NULL OR ${mine})` : mine;
 }
 const NOT_YOURS = { ok: false, error: "แชทนี้มีพนักงานคนอื่นดูแลอยู่" };
+const TYPING_TTL = "8 seconds";
 const line = require("../lib/line");
 const meta = require("../lib/meta");
 const accountsRouter = require("./chatAccounts");
@@ -552,7 +553,21 @@ router.get("/conversations", requireAuth, requirePermission("chat.view"), async 
     unassignedCount = un;
   }
 
-  res.json({ ok: true, conversations: result.rows, counts, byAssignee, unassignedCount });
+  // คนอื่นในทีมที่กำลังพิมพ์ตอบแชทในรายการนี้อยู่ — { [conversationId]: "Boom" }
+  const typing = {};
+  const ids = result.rows.map((c) => c.id);
+  if (ids.length) {
+    const t = await query(
+      `SELECT t.conversation_id AS id, string_agg(s.name, ', ' ORDER BY s.name) AS names
+       FROM chat_typing t JOIN staff s ON s.id = t.staff_id
+       WHERE t.conversation_id = ANY($1) AND t.staff_id <> $2 AND t.at > now() - interval '${TYPING_TTL}'
+       GROUP BY t.conversation_id`,
+      [ids, req.staff.id]
+    );
+    for (const r of t.rows) typing[r.id] = r.names;
+  }
+
+  res.json({ ok: true, conversations: result.rows, counts, byAssignee, unassignedCount, typing });
 });
 
 // ---------- การจัดการทิกเก็ต ----------
@@ -804,7 +819,37 @@ router.get("/conversations/:id/messages", requireAuth, requirePermission("chat.v
     [convo.id]
   );
   await query("UPDATE chat_conversations SET unread_count = 0 WHERE id = $1 AND unread_count > 0", [convo.id]);
-  res.json({ ok: true, conversation: convo, messages: messages.rows });
+  res.json({ ok: true, conversation: convo, messages: messages.rows, typing: await typingNames(convo.id, req.staff.id) });
+});
+
+// ---------- "กำลังพิมพ์" ภายในทีม ----------
+// หน้าเว็บส่งสัญญาณทุก ~4 วินาทีระหว่างพิมพ์; ถือว่าหยุดพิมพ์ถ้าเงียบเกิน TYPING_TTL
+async function typingNames(convoId, myId) {
+  const r = await query(
+    `SELECT s.name FROM chat_typing t JOIN staff s ON s.id = t.staff_id
+     WHERE t.conversation_id = $1 AND t.staff_id <> $2 AND t.at > now() - interval '${TYPING_TTL}' ORDER BY s.name`,
+    [convoId, myId]
+  );
+  return r.rows.map((x) => x.name);
+}
+
+// body: { typing: true | false }
+router.post("/conversations/:id/typing", requireAuth, requirePermission("chat.reply"), async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ ok: false });
+  if (req.body?.typing === false) {
+    await query("DELETE FROM chat_typing WHERE conversation_id = $1 AND staff_id = $2", [id, req.staff.id]);
+  } else {
+    const convo = (await query("SELECT id, assigned_staff_id FROM chat_conversations WHERE id = $1", [id])).rows[0];
+    if (!convo) return res.status(404).json({ ok: false });
+    if (!canSeeConvo(req.staff, convo)) return res.status(403).json(NOT_YOURS);
+    await query(
+      `INSERT INTO chat_typing (conversation_id, staff_id, at) VALUES ($1, $2, now())
+       ON CONFLICT (conversation_id, staff_id) DO UPDATE SET at = now()`,
+      [id, req.staff.id]
+    );
+  }
+  res.json({ ok: true });
 });
 
 // รูป / วิดีโอ / เสียง / ไฟล์ ที่ลูกค้าส่งมา — ดึงจาก LINE หรือ Meta ผ่านเซิร์ฟเวอร์เรา (ต้องล็อกอินและมีสิทธิ์เห็นแชทนั้น)
@@ -893,6 +938,7 @@ async function saveOutgoing({ convo, staff, type, text, msgMeta = null, external
     "UPDATE chat_conversations SET last_message_preview = $2, last_message_at = now(), last_message_direction = 'out' WHERE id = $1",
     [convo.id, text]
   );
+  await query("DELETE FROM chat_typing WHERE conversation_id = $1 AND staff_id = $2", [convo.id, staff.id]);
   return { ...msg, staff_name: staff.name };
 }
 
