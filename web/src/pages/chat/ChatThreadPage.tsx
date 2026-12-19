@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../../lib/api";
-import { CHANNEL_LABELS, formatBaht, metaReplyHoursLeft, ticketNumber, type ChatMessage, type Conversation } from "../../lib/chat";
+import { CHANNEL_LABELS, formatBaht, formatDeposit, metaReplyHoursLeft, ticketNumber, type ChatMessage, type Conversation } from "../../lib/chat";
 import TicketDetailsSheet from "./TicketDetailsSheet";
+import DepositSheet from "./DepositSheet";
 import CustomerInfoCard from "./CustomerInfoCard";
 import StickerPicker, { rememberSticker } from "./StickerPicker";
 import ShopStickerPicker, { type ShopSticker } from "./ShopStickerPicker";
@@ -23,7 +24,8 @@ export default function ChatThreadPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { staff: me } = useAuth();
-  const canReply = can(me, "chat.reply");
+  const [viewOnly, setViewOnly] = useState(false); // ลูกค้ามัดจำของคนอื่น — เปิดอ่านได้อย่างเดียว
+  const canReply = can(me, "chat.reply") && !viewOnly;
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   // การ์ดที่ Messenger สร้างเอง (เช่น การ์ดสลิป/ขอโอนเงิน) ไม่มีข้อมูลให้แสดง — การ์ดติดกันรวมเป็นบรรทัดเดียว
@@ -71,6 +73,7 @@ export default function ChatThreadPage() {
   const [busy, setBusy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [ticketOpen, setTicketOpen] = useState(false);
+  const [depositOpen, setDepositOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [typing, setTyping] = useState<string[]>([]); // คนอื่นในทีมที่กำลังพิมพ์ตอบห้องนี้
   const lastTypingPing = useRef(0);
@@ -81,10 +84,11 @@ export default function ChatThreadPage() {
 
   function load() {
     return api
-      .get<{ ok: true; conversation: Conversation; messages: ChatMessage[]; typing?: string[] }>(`/chat/conversations/${id}/messages`)
+      .get<{ ok: true; conversation: Conversation; viewOnly?: boolean; messages: ChatMessage[]; typing?: string[] }>(`/chat/conversations/${id}/messages`)
       .then((data) => {
         setConversation(data.conversation);
         setMessages(data.messages);
+        setViewOnly(!!data.viewOnly);
         setTyping(data.typing ?? []);
       })
       .catch((err) => setError(err instanceof ApiError ? err.message : "โหลดแชทไม่สำเร็จ"));
@@ -352,13 +356,13 @@ export default function ChatThreadPage() {
 
         {conversation && (
           <>
-            <HeaderButton
+            {!viewOnly && <HeaderButton
               label={conversation.followed ? "เลิกติดตาม" : "ติดตาม"}
               onClick={() => action("follow", { follow: !conversation.followed })}
               disabled={busy}
             >
               <BookmarkIcon filled={conversation.followed} className={`h-5 w-5 ${conversation.followed ? "text-amber-500" : ""}`} />
-            </HeaderButton>
+            </HeaderButton>}
             {canReply && !closed && (
               <button
                 onClick={() => action("close")}
@@ -381,6 +385,14 @@ export default function ChatThreadPage() {
           <>
             <div className="fixed inset-0 z-20" onClick={() => setMenuOpen(false)} />
             <div className="absolute right-2 top-14 z-30 w-60 overflow-hidden rounded-2xl bg-white py-1 shadow-xl ring-1 ring-gray-100">
+              <MenuItem
+                onClick={() => {
+                  setMenuOpen(false);
+                  setDepositOpen(true);
+                }}
+              >
+                {conversation.deposit_amount === null ? "บันทึกมัดจำ" : "แก้ไข / ยกเลิกมัดจำ"}
+              </MenuItem>
               <MenuItem onClick={markUnread}>ทำเครื่องหมายว่ายังไม่อ่าน</MenuItem>
               {closed && <MenuItem onClick={() => action("reopen")}>เปิดทิกเก็ตอีกครั้ง</MenuItem>}
               <MenuItem danger={!conversation.is_spam} onClick={() => action("spam", { spam: !conversation.is_spam })}>
@@ -413,11 +425,12 @@ export default function ChatThreadPage() {
           </span>
           <span>· <span className="font-mono">{ticketNumber(conversation)}</span></span>
           {conversation.deal_amount !== null && <span className="font-semibold text-gray-800">· {formatBaht(conversation.deal_amount)}</span>}
+          {conversation.deposit_amount !== null && <span className="font-semibold text-emerald-700">· มัดจำแล้ว</span>}
           <span className="ml-auto text-brand-navy">{infoOpen ? "ซ่อน ▴" : "ข้อมูล ▾"}</span>
         </button>
       )}
       <div className={`${infoOpen ? "" : "hidden"} md:block`}>
-      {conversation && <CustomerPanel conversation={conversation} onChange={setConversation} />}
+      {conversation && <CustomerPanel conversation={conversation} canEdit={canReply} onChange={setConversation} />}
       {conversation && <CustomerInfoCard conversation={conversation} canEdit={canReply} onChange={setConversation} />}
       {conversation && (
         <button
@@ -442,7 +455,37 @@ export default function ChatThreadPage() {
           </span>
         </button>
       )}
+      {conversation && (canReply || conversation.deposit_amount !== null) && (
+        <button
+          onClick={() => setDepositOpen(true)}
+          disabled={!canReply}
+          className="flex w-full items-center gap-2 border-b border-gray-100 bg-white px-4 py-2 text-left text-xs active:bg-gray-50"
+        >
+          {conversation.deposit_amount !== null ? (
+            <>
+              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[13px] font-medium text-emerald-700 ring-1 ring-emerald-200">
+                {formatDeposit(conversation)}
+              </span>
+              {conversation.deposit_by_name && <span className="truncate text-gray-400">บันทึกโดย {conversation.deposit_by_name}</span>}
+              {canReply && <span className="ml-auto text-brand-navy">แก้ไข ›</span>}
+            </>
+          ) : (
+            <span className="ml-auto text-brand-navy">+ บันทึกมัดจำ ›</span>
+          )}
+        </button>
+      )}
       </div>
+      {depositOpen && conversation && (
+        <DepositSheet
+          conversation={conversation}
+          onSaved={(c) => {
+            setConversation(c);
+            setDepositOpen(false);
+            load();
+          }}
+          onClose={() => setDepositOpen(false)}
+        />
+      )}
       {ticketOpen && conversation && (
         <TicketDetailsSheet
           conversation={conversation}
@@ -517,7 +560,11 @@ export default function ChatThreadPage() {
 
       {/* ช่องพิมพ์ / สถานะปิด */}
       {!canReply ? (
-        <p className="border-t border-gray-100 bg-white px-4 py-3.5 text-center text-xs text-gray-500">คุณดูแชทได้อย่างเดียว ตอบกลับไม่ได้</p>
+        <p className="border-t border-gray-100 bg-white px-4 py-3.5 text-center text-xs text-gray-500">
+          {viewOnly
+            ? `ลูกค้ามัดจำ — ดูได้อย่างเดียว${conversation?.assigned_staff_name ? ` (ผู้ดูแล: ${conversation.assigned_staff_name})` : ""}`
+            : "คุณดูแชทได้อย่างเดียว ตอบกลับไม่ได้"}
+        </p>
       ) : closed ? (
         <div className="border-t border-gray-100 bg-white px-4 pb-4 pt-3 text-center">
           <p className="mb-2.5 text-sm text-gray-500">ทิกเก็ตนี้ปิดแล้ว</p>

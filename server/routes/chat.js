@@ -16,6 +16,9 @@ function canSeeConvo(staff, convo) {
   );
 }
 
+// เปิดอ่านได้: แชทที่ดูแลได้ตามปกติ + แชทที่มัดจำแล้ว (ทุกคนที่เข้าหน้าแชทได้ ดูได้อย่างเดียว)
+const canReadConvo = (staff, convo) => canSeeConvo(staff, convo) || convo.deposit_amount != null;
+
 // เงื่อนไข SQL ของแชทที่คนนี้เห็น (ใช้คู่กับ $n ที่เป็น id ของคนนี้) — ผู้สำรวจเห็นเฉพาะที่มอบหมายให้ตัวเอง
 function visibleScope(staff, col, placeholder) {
   if (can(staff, "chat.viewAll")) return null;
@@ -459,6 +462,8 @@ const CONVO_COLUMNS = `c.id, c.channel, c.account_id, a.name AS account_name, c.
   c.status, c.closed_at, cs.name AS closed_by_name, c.is_spam, (f.staff_id IS NOT NULL) AS followed,
   c.assigned_staff_id, s.name AS assigned_staff_name, c.tags,
   c.ticket_seq, d.amount::float AS deal_amount, d.outcome AS deal_outcome, d.note AS deal_note,
+  c.deposit_amount::float AS deposit_amount, c.deposit_date::text AS deposit_date,
+  (SELECT name FROM staff WHERE id = c.deposit_by) AS deposit_by_name,
   c.customer_read_at, c.customer_phone, c.customer_address, c.customer_note, c.customer_line_id, c.customer_info_updated_at,
   (SELECT name FROM staff WHERE id = c.customer_info_updated_by) AS customer_info_updated_by_name`;
 
@@ -467,7 +472,7 @@ function selectConvo(id, staffId) {
 }
 
 // รายการแชท (ทิกเก็ต) — ตัวกรองทั้งหมดเป็น query string:
-//   view=mine|all|closed  (ค่าเริ่มต้น all = ทิกเก็ตที่เปิดอยู่ทั้งหมด)
+//   view=mine|all|closed|deposit  (deposit = มัดจำแล้ว เห็นของทุกคน ทั้งที่เปิดและปิด; ค่าเริ่มต้น all = ทิกเก็ตที่เปิดอยู่ทั้งหมด)
 //   read=unread|read   replied=yes|no   sort=new|old   q=คำค้น   followed=1   spam=1
 //   tag=ชื่อป้าย   account=ไอดีบัญชี   filter=unassigned
 router.get("/conversations", requireAuth, requirePermission("chat.view"), async (req, res) => {
@@ -479,10 +484,11 @@ router.get("/conversations", requireAuth, requirePermission("chat.view"), async 
     where.push(sql.replaceAll("?", `$${params.length}`));
   };
   const vis = visibleScope(req.staff, "c.assigned_staff_id", "?");
-  if (vis) add(vis, req.staff.id);
+  if (vis && q.view !== "deposit") add(vis, req.staff.id);
 
   where.push(q.spam === "1" ? "c.is_spam" : "NOT c.is_spam");
-  if (q.view === "closed") where.push("c.status = 'closed'");
+  if (q.view === "deposit") where.push("c.deposit_amount IS NOT NULL");
+  else if (q.view === "closed") where.push("c.status = 'closed'");
   else where.push("c.status = 'open'");
   if (q.view === "mine") add("c.assigned_staff_id = ?", req.staff.id);
   if (q.filter === "unassigned") where.push("c.assigned_staff_id IS NULL");
@@ -522,7 +528,8 @@ router.get("/conversations", requireAuth, requirePermission("chat.view"), async 
     await query(
       `SELECT COUNT(*) FILTER (WHERE assigned_staff_id = $1)::int AS mine,
               COUNT(*)::int AS open,
-              COUNT(*) FILTER (WHERE unread_count > 0)::int AS unread
+              COUNT(*) FILTER (WHERE unread_count > 0)::int AS unread,
+              (SELECT COUNT(*)::int FROM chat_conversations WHERE deposit_amount IS NOT NULL AND NOT is_spam) AS deposit
        FROM chat_conversations WHERE status = 'open' AND NOT is_spam ${scope}`,
       [req.staff.id]
     )
@@ -669,6 +676,41 @@ router.put("/conversations/:id/deal", requireAuth, async (req, res) => {
   res.json({ ok: true, conversation: await selectConvo(convo.id, req.staff.id) });
 });
 
+// มัดจำ — body: { amount: number, date: "YYYY-MM-DD" } หรือ { amount: null } = ยกเลิก
+router.put("/conversations/:id/deposit", requireAuth, async (req, res) => {
+  const convo = await loadForAction(req, res, "chat.reply");
+  if (!convo) return;
+
+  if (req.body?.amount === null) {
+    if (convo.deposit_amount !== null) {
+      await query("UPDATE chat_conversations SET deposit_amount = NULL, deposit_date = NULL, deposit_by = NULL WHERE id = $1", [convo.id]);
+      await addSystemMessage(convo.id, `${req.staff.name} ยกเลิกมัดจำ ${Number(convo.deposit_amount).toLocaleString("th-TH")} บาท`);
+    }
+  } else {
+    const amount = Math.round(Number(req.body?.amount) * 100) / 100;
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 9999999999) {
+      return res.status(400).json({ ok: false, error: "ยอดมัดจำต้องเป็นตัวเลขมากกว่า 0" });
+    }
+    const date = String(req.body?.date || "");
+    const d = new Date(`${date}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== date) {
+      return res.status(400).json({ ok: false, error: "วันที่โอนไม่ถูกต้อง" });
+    }
+    if (date > new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" })) {
+      return res.status(400).json({ ok: false, error: "วันที่โอนเป็นวันในอนาคตไม่ได้" });
+    }
+    await query("UPDATE chat_conversations SET deposit_amount = $2, deposit_date = $3, deposit_by = $4 WHERE id = $1", [
+      convo.id,
+      amount,
+      date,
+      req.staff.id,
+    ]);
+    const day = d.toLocaleDateString("th-TH", { timeZone: "UTC", dateStyle: "medium" });
+    await addSystemMessage(convo.id, `${req.staff.name} บันทึกมัดจำ ${amount.toLocaleString("th-TH")} บาท (โอน ${day})`);
+  }
+  res.json({ ok: true, conversation: await selectConvo(convo.id, req.staff.id) });
+});
+
 // ลบข้อมูลลูกค้ารายนี้ทั้งหมด (ตามคำขอลบข้อมูล / PDPA) — เจ้าของเท่านั้น
 // ลบแชท + ข้อความ + รูปที่ส่ง + ยอดขาย + การติดตาม + แจ้งเตือนที่เกี่ยวข้อง (ตั้ง ON DELETE CASCADE ไว้แล้ว)
 // body: { confirm: "<ชื่อลูกค้า หรือ ไอดีแชท>" } กันกดพลาด
@@ -803,7 +845,8 @@ router.patch("/conversations/:id", requireAuth, requirePermission("chat.reply"),
 router.get("/conversations/:id/messages", requireAuth, requirePermission("chat.view"), async (req, res) => {
   const convo = await selectConvo(req.params.id, req.staff.id);
   if (!convo) return res.status(404).json({ ok: false, error: "conversation not found" });
-  if (!canSeeConvo(req.staff, convo)) return res.status(403).json(NOT_YOURS);
+  if (!canReadConvo(req.staff, convo)) return res.status(403).json(NOT_YOURS);
+  const viewOnly = !canSeeConvo(req.staff, convo); // เปิดได้เพราะเป็นลูกค้ามัดจำเท่านั้น
 
   if (convo.channel === "messenger") {
     const account = (await query("SELECT * FROM chat_accounts WHERE id = $1", [convo.account_id])).rows[0];
@@ -818,8 +861,9 @@ router.get("/conversations/:id/messages", requireAuth, requirePermission("chat.v
      WHERE m.conversation_id = $1 ORDER BY m.created_at ASC, m.id ASC LIMIT 500`,
     [convo.id]
   );
-  await query("UPDATE chat_conversations SET unread_count = 0 WHERE id = $1 AND unread_count > 0", [convo.id]);
-  res.json({ ok: true, conversation: convo, messages: messages.rows, typing: await typingNames(convo.id, req.staff.id) });
+  // คนที่ดูได้อย่างเดียวเปิดอ่าน ต้องไม่ลบเครื่องหมาย "ยังไม่อ่าน" ของผู้ดูแล
+  if (!viewOnly) await query("UPDATE chat_conversations SET unread_count = 0 WHERE id = $1 AND unread_count > 0", [convo.id]);
+  res.json({ ok: true, conversation: convo, viewOnly, messages: messages.rows, typing: await typingNames(convo.id, req.staff.id) });
 });
 
 // ---------- "กำลังพิมพ์" ภายในทีม ----------
@@ -858,13 +902,13 @@ const MEDIA_TYPES = new Set(["image", "video", "audio", "file"]);
 router.get("/messages/:id/content", requireAuth, requirePermission("chat.view"), async (req, res) => {
   const msg = (
     await query(
-      `SELECT m.message_type, m.external_message_id, m.meta, c.assigned_staff_id, c.account_id
+      `SELECT m.message_type, m.external_message_id, m.meta, c.assigned_staff_id, c.account_id, c.deposit_amount
        FROM chat_messages m JOIN chat_conversations c ON c.id = m.conversation_id WHERE m.id = $1`,
       [req.params.id]
     )
   ).rows[0];
   if (!msg || !MEDIA_TYPES.has(msg.message_type)) return res.status(404).json({ ok: false, error: "media not found" });
-  if (!canSeeConvo(req.staff, msg)) return res.status(403).json(NOT_YOURS);
+  if (!canReadConvo(req.staff, msg)) return res.status(403).json(NOT_YOURS);
 
   const account = msg.account_id ? await getAccount(msg.account_id) : null;
   let upstream;

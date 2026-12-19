@@ -24,6 +24,9 @@ export type Conversation = {
   deal_amount: number | null;
   deal_outcome: "won" | "lost" | null;
   deal_note: string | null;
+  deposit_amount: number | null; // มัดจำที่ทีมยืนยันแล้ว (null = ยังไม่มัดจำ)
+  deposit_date: string | null; // YYYY-MM-DD
+  deposit_by_name: string | null;
   customer_read_at?: string | null; // ลูกค้าอ่านถึงเวลานี้ (Messenger/IG เท่านั้น)
   customer_phone: string | null;
   customer_address: string | null;
@@ -42,7 +45,12 @@ export function formatBaht(n: number | null | undefined) {
   return "฿" + n.toLocaleString("th-TH", { maximumFractionDigits: 2 });
 }
 
-export type ChatCounts = { mine: number; open: number; unread: number };
+export function formatDeposit(c: Pick<Conversation, "deposit_amount" | "deposit_date">) {
+  const day = c.deposit_date ? new Date(`${c.deposit_date}T00:00:00`).toLocaleDateString("th-TH", { day: "numeric", month: "short" }) : "";
+  return `มัดจำ ${formatBaht(c.deposit_amount)}${day ? ` · ${day}` : ""}`;
+}
+
+export type ChatCounts = { mine: number; open: number; unread: number; deposit?: number };
 
 // ตัวกรองรายการแชท (ตรงกับ query string ของ GET /chat/conversations)
 export type ChatFilters = {

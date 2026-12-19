@@ -6,7 +6,7 @@ import { type AssigneeCount,
   CHANNEL_SHORT,
   EMPTY_FILTERS,
   countActiveFilters,
-  formatChatTime,
+  formatChatTime, formatDeposit,
   type ChatAccount,
   type ChatChannel,
   type ChatCounts,
@@ -21,7 +21,7 @@ import AssigneeList from "./AssigneeList";
 import { pollWhileVisible } from "../../lib/poll";
 import TypingDots from "./TypingDots";
 
-type View = "mine" | "all" | "closed";
+type View = "mine" | "all" | "deposit" | "closed";
 
 export default function ChatListPage() {
   const { staff } = useAuth();
@@ -108,6 +108,7 @@ export default function ChatListPage() {
   const tabs: { value: View; label: string; count?: number }[] = [
     ...(canReply ? [{ value: "mine" as View, label: "ของฉัน", count: counts?.mine }] : []),
     { value: "all", label: "ทั้งหมด", count: counts?.open },
+    { value: "deposit", label: "มัดจำ", count: counts?.deposit },
     { value: "closed", label: "ปิดแล้ว" },
   ];
 
@@ -166,7 +167,7 @@ export default function ChatListPage() {
             <button
               key={t.value}
               onClick={() => setView(t.value)}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-sm font-medium transition ${
+              className={`flex flex-auto items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1 py-2 text-sm font-medium transition ${
                 view === t.value ? "bg-white text-brand-navy shadow-sm" : "text-gray-500"
               }`}
             >
@@ -319,6 +320,7 @@ function ConversationRow({ c, typing }: { c: Conversation; typing?: string }) {
             <UserIcon className="h-3 w-3" />
             {c.assigned_staff_name ?? "ยังไม่มีคนดูแล"}
           </Pill>
+          {c.deposit_amount !== null && <Pill tone="green">{formatDeposit(c)}</Pill>}
           {c.last_message_direction === "in" && c.status === "open" && <Pill tone="amber">รอตอบ</Pill>}
           {c.account_name && <Pill tone="gray">{c.account_name}</Pill>}
           {c.tags.slice(0, 2).map((t) => (
@@ -333,11 +335,12 @@ function ConversationRow({ c, typing }: { c: Conversation; typing?: string }) {
   );
 }
 
-function Pill({ tone, children }: { tone: "navy" | "gray" | "blue" | "amber"; children: React.ReactNode }) {
+function Pill({ tone, children }: { tone: "navy" | "gray" | "blue" | "amber" | "green"; children: React.ReactNode }) {
   const tones = {
     navy: "bg-brand-navy/8 text-brand-navy ring-brand-navy/15",
     gray: "bg-gray-50 text-gray-500 ring-gray-200",
     blue: "bg-sky-50 text-sky-700 ring-sky-200",
+    green: "bg-emerald-50 text-emerald-700 ring-emerald-200",
     amber: "bg-amber-50 text-amber-700 ring-amber-200",
   };
   return (
@@ -376,6 +379,8 @@ function EmptyState({ view, filtered }: { view: View; filtered: boolean }) {
     ? "ไม่พบแชทที่ตรงกับตัวกรอง"
     : view === "mine"
       ? "ยังไม่มีแชทที่คุณดูแล — เยี่ยมมาก!"
+      : view === "deposit"
+        ? "ยังไม่มีลูกค้ามัดจำ — เปิดแชทลูกค้าแล้วกด \"บันทึกมัดจำ\""
       : view === "closed"
         ? "ยังไม่มีทิกเก็ตที่ปิดแล้ว"
         : "ทุกแชทจัดการเรียบร้อย ✨";
