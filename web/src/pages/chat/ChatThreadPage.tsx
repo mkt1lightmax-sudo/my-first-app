@@ -7,7 +7,8 @@ import DepositSheet from "./DepositSheet";
 import CustomerInfoCard from "./CustomerInfoCard";
 import StickerPicker, { rememberSticker } from "./StickerPicker";
 import ShopStickerPicker, { type ShopSticker } from "./ShopStickerPicker";
-import MessageContent, { isBareMedia, thumbUrl, TYPE_LABELS } from "./MessageContent";
+import MessageContent, { isBareMedia, isPhoto, thumbUrl, TYPE_LABELS } from "./MessageContent";
+import ImageViewer from "./ImageViewer";
 import { Avatar } from "./ChatListPage";
 import CustomerPanel from "./CustomerPanel";
 import { useAuth } from "../../context/AuthContext";
@@ -38,6 +39,8 @@ export default function ChatThreadPage() {
     }
     return out;
   }, [messages]);
+  const photos = useMemo(() => messages.filter(isPhoto), [messages]);
+  const [photoId, setPhotoId] = useState<number | null>(null); // รูปที่เปิดดูเต็มจออยู่
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
   // ข้อความของเราอันล่าสุดที่ลูกค้าอ่านแล้ว → ขึ้น "อ่านแล้ว" ใต้อันนั้นอันเดียว (แบบ LINE)
   const readUpToId = useMemo(() => {
@@ -105,6 +108,7 @@ export default function ChatThreadPage() {
     lastCount.current = 0;
     stickToBottom.current = true;
     setTyping([]);
+    setPhotoId(null);
   }, [id]);
 
   // บอกทีมว่าเรากำลังพิมพ์ — ส่งสัญญาณอย่างมากทุก 4 วินาที; ลบข้อความหมด/ออกจากห้อง = หยุดพิมพ์
@@ -529,6 +533,7 @@ export default function ChatThreadPage() {
                 customerName={conversation?.display_name || "ลูกค้า"}
                 pageName={conversation?.account_name || "ร้าน"}
                 onLongPress={(rect) => setActionFor({ m, rect })}
+                onOpenImage={() => setPhotoId(m.id)}
                 onReply={
                   canReply && !closed && canQuote(m, conversation?.channel)
                     ? () => {
@@ -659,6 +664,8 @@ export default function ChatThreadPage() {
         </form>
         </>
       )}
+
+      {photoId !== null && <ImageViewer images={photos} startId={photoId} onClose={() => setPhotoId(null)} />}
 
       {deleteOpen && conversation && (
         <DeleteCustomerSheet
@@ -918,6 +925,7 @@ function MessageBubble({
   pageName,
   onReply,
   onLongPress,
+  onOpenImage,
 }: {
   m: ChatMessage;
   quoted?: ChatMessage;
@@ -926,6 +934,7 @@ function MessageBubble({
   pageName: string;
   onReply?: () => void;
   onLongPress?: (rect: DOMRect) => void;
+  onOpenImage: () => void;
 }) {
   const time = new Date(m.created_at).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" });
   const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -988,7 +997,7 @@ function MessageBubble({
       >
         {quote && bare && <QuoteBox quote={quote} quoted={quoted} out={out} onBubble={false} customerName={customerName} pageName={pageName} />}
         {bare ? (
-          <MessageContent m={m} out={out} />
+          <MessageContent m={m} out={out} onOpenImage={onOpenImage} />
         ) : (
           <div
             className={`whitespace-pre-wrap break-words px-3.5 py-2 text-[17px] leading-relaxed ${
@@ -996,7 +1005,7 @@ function MessageBubble({
             }`}
           >
             {quote && <QuoteBox quote={quote} quoted={quoted} out={out} onBubble customerName={customerName} pageName={pageName} />}
-            <MessageContent m={m} out={out} />
+            <MessageContent m={m} out={out} onOpenImage={onOpenImage} />
           </div>
         )}
         {out && m.staff_name && <div className="mt-0.5 text-right text-[12px] text-gray-400">{m.staff_name}</div>}

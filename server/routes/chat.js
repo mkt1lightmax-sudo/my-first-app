@@ -475,6 +475,7 @@ function selectConvo(id, staffId) {
 //   view=mine|all|closed|deposit  (deposit = มัดจำแล้ว เห็นของทุกคน ทั้งที่เปิดและปิด; ค่าเริ่มต้น all = ทิกเก็ตที่เปิดอยู่ทั้งหมด)
 //   read=unread|read   replied=yes|no   sort=new|old   q=คำค้น   followed=1   spam=1
 //   tag=ชื่อป้าย   account=ไอดีบัญชี   filter=unassigned
+//   keep=1,2,3  แชทที่หน้าจอโชว์ค้างอยู่ — ตัวที่หลุดจากตัวกรองแล้ว (เช่น เพิ่งปิด) ส่งกลับใน kept (เฉพาะที่มีสิทธิ์เห็น)
 router.get("/conversations", requireAuth, requirePermission("chat.view"), async (req, res) => {
   const q = req.query;
   const where = [];
@@ -521,6 +522,24 @@ router.get("/conversations", requireAuth, requirePermission("chat.view"), async 
     params
   );
 
+  let kept = [];
+  if (q.keep) {
+    const have = new Set(result.rows.map((c) => c.id));
+    const missing = String(q.keep).split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0 && !have.has(n)).slice(0, 400);
+    if (missing.length) {
+      const scopeKept = visibleScope(req.staff, "c.assigned_staff_id", "$2");
+      const deposit = q.view === "deposit";
+      kept = (
+        await query(
+          `SELECT ${CONVO_COLUMNS} FROM ${convoFrom(req.staff.id)}
+           WHERE c.id = ANY($1) AND ${q.spam === "1" ? "c.is_spam" : "NOT c.is_spam"}
+           ${deposit ? "AND c.deposit_amount IS NOT NULL" : scopeKept ? `AND ${scopeKept}` : ""}`,
+          !deposit && scopeKept ? [missing, req.staff.id] : [missing]
+        )
+      ).rows;
+    }
+  }
+
   // ตัวเลขบนแท็บ: ทิกเก็ตเปิดของฉัน / ทิกเก็ตเปิดทั้งหมดที่ฉันเห็น / ยังไม่อ่าน
   const scopeSql = visibleScope(req.staff, "assigned_staff_id", "$1");
   const scope = scopeSql ? `AND ${scopeSql}` : "";
@@ -562,7 +581,7 @@ router.get("/conversations", requireAuth, requirePermission("chat.view"), async 
 
   // คนอื่นในทีมที่กำลังพิมพ์ตอบแชทในรายการนี้อยู่ — { [conversationId]: "Boom" }
   const typing = {};
-  const ids = result.rows.map((c) => c.id);
+  const ids = [...result.rows, ...kept].map((c) => c.id);
   if (ids.length) {
     const t = await query(
       `SELECT t.conversation_id AS id, string_agg(s.name, ', ' ORDER BY s.name) AS names
@@ -574,7 +593,7 @@ router.get("/conversations", requireAuth, requirePermission("chat.view"), async 
     for (const r of t.rows) typing[r.id] = r.names;
   }
 
-  res.json({ ok: true, conversations: result.rows, counts, byAssignee, unassignedCount, typing });
+  res.json({ ok: true, conversations: result.rows, kept, counts, byAssignee, unassignedCount, typing });
 });
 
 // ---------- การจัดการทิกเก็ต ----------

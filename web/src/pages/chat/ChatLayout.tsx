@@ -12,7 +12,7 @@ export default function ChatLayout() {
   return (
     <div className="-mx-6 -my-5 flex h-[calc(100dvh-3.5rem)]">
       {/* รายชื่อแชท — กล่องนี้เว้นขอบเหมือนหน้าปกติ เพื่อให้หน้ารายชื่อแชทแสดงผลเหมือนบนมือถือ */}
-      <div className="w-[380px] flex-shrink-0 overflow-y-auto border-r border-gray-200 bg-white px-4 pt-5 xl:w-[420px]">
+      <div data-chat-list-scroll className="w-[380px] flex-shrink-0 overflow-y-auto border-r border-gray-200 bg-white px-4 pt-5 xl:w-[420px]">
         <ChatListPage />
       </div>
       <div className="min-w-0 flex-1">

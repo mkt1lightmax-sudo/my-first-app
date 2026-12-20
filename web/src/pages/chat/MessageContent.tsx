@@ -1,12 +1,11 @@
 import { useState, type ReactNode } from "react";
 import type { ChatMessage } from "../../lib/chat";
-import { saveUrl } from "./mediaActions";
 
 // แสดงเนื้อหาข้อความตามชนิด: ข้อความ / รูป / สติกเกอร์ / วิดีโอ / เสียง / ไฟล์ / แผนที่
 // ไฟล์จริงดึงผ่าน /api/chat/messages/:id/content (เซิร์ฟเวอร์เราไปดึงจาก LINE / Meta ให้)
 
 // รูปที่เราส่งเอง เก็บไว้ที่ /api/chat/media/<token>; รูปจากลูกค้าดึงผ่าน /api/chat/messages/:id/content
-const mediaUrl = (m: ChatMessage) =>
+export const mediaUrl = (m: ChatMessage) =>
   m.meta?.mediaToken ? `/api/chat/media/${m.meta.mediaToken}` : `/api/chat/messages/${m.id}/content`;
 
 // สติกเกอร์ LINE ดึงรูปจาก CDN สาธารณะของ LINE ได้ด้วยรหัสสติกเกอร์
@@ -33,6 +32,9 @@ export const TYPE_LABELS: Record<string, string> = {
   location: "ตำแหน่ง",
 };
 
+/** รูปถ่ายในแชท (ไม่นับสติกเกอร์ร้าน) — เปิดดูเต็มจอและเลื่อนดูต่อกันได้ */
+export const isPhoto = (m: ChatMessage) => m.message_type === "image" && !(m.meta?.shopStickerId && m.meta?.url);
+
 /** true = แสดงแบบไม่มีกรอบ bubble (รูป/สติกเกอร์) */
 export function isBareMedia(m: ChatMessage) {
   if (m.message_type === "image") return true;
@@ -41,14 +43,14 @@ export function isBareMedia(m: ChatMessage) {
   return false;
 }
 
-export default function MessageContent({ m, out }: { m: ChatMessage; out: boolean }) {
+export default function MessageContent({ m, out, onOpenImage }: { m: ChatMessage; out: boolean; onOpenImage: () => void }) {
   // สติกเกอร์ร้าน — แสดงขนาดสติกเกอร์ (ข้อความเก่าบางอันบันทึกเป็น "image")
   if (m.meta?.shopStickerId && m.meta?.url) {
     return <img src={m.meta.url} alt="สติกเกอร์" loading="lazy" className="h-36 w-36 object-contain" />;
   }
   switch (m.message_type) {
     case "image":
-      return <ChatImage src={mediaUrl(m)} />;
+      return <ChatImage src={mediaUrl(m)} onOpen={onOpenImage} />;
 
     case "sticker": {
       const src = lineStickerUrl(m) || m.meta?.url;
@@ -167,10 +169,8 @@ function LinkifiedText({ text, out }: { text: string | null; out: boolean }) {
   );
 }
 
-function ChatImage({ src }: { src: string }) {
+function ChatImage({ src, onOpen }: { src: string; onOpen: () => void }) {
   const [state, setState] = useState<"loading" | "ok" | "error">("loading");
-  const [zoom, setZoom] = useState(false);
-  const [fullWidth, setFullWidth] = useState(false);
 
   if (state === "error") {
     return (
@@ -181,53 +181,17 @@ function ChatImage({ src }: { src: string }) {
   }
 
   return (
-    <>
-      <button onClick={() => setZoom(true)} className="block overflow-hidden rounded-2xl ring-1 ring-gray-200" aria-label="ดูรูปขนาดเต็ม">
-        {/* ไม่ใช้ loading="lazy" + display:none ร่วมกัน เพราะเบราว์เซอร์จะไม่โหลดรูปที่ถูกซ่อน */}
-        {state === "loading" && <div className="h-48 w-48 animate-pulse bg-gray-200" />}
-        <img
-          src={src}
-          alt="รูปจากลูกค้า"
-          onLoad={() => setState("ok")}
-          onError={() => setState("error")}
-          className={`max-h-72 w-auto max-w-[16rem] object-cover ${state === "loading" ? "absolute h-px w-px opacity-0" : ""}`}
-        />
-      </button>
-      {zoom && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-black/90" onClick={() => setZoom(false)}>
-          <div className="flex flex-shrink-0 items-center justify-between gap-4 p-4 text-sm text-white">
-            <span className="text-white/60">{fullWidth ? "แตะรูปเพื่อย่อให้พอดีจอ" : "แตะรูปเพื่อขยายเต็มความกว้าง"}</span>
-            <div className="flex gap-4">
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  saveUrl(src, `lightmax-${Date.now()}.jpg`).catch((err) => window.alert(err instanceof Error ? err.message : "บันทึกไม่สำเร็จ"));
-                }}
-                className="underline"
-              >
-                ⬇ บันทึก / แชร์
-              </button>
-              <a href={src} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="underline">
-                เปิดในแท็บใหม่
-              </a>
-              <button onClick={() => setZoom(false)}>ปิด ✕</button>
-            </div>
-          </div>
-          {/* min-h-0 = กล่องนี้สูงไม่เกินจอ รูปจึงย่อพอดีจอ (เอกสารแนวตั้งยาวๆ ไม่ล้น) / แตะรูป = ขยายเต็มความกว้างแล้วเลื่อนดู */}
-          <div className={`min-h-0 flex-1 overflow-auto p-4 ${fullWidth ? "" : "flex items-center justify-center"}`}>
-            <img
-              src={src}
-              alt="รูปขนาดเต็ม"
-              onClick={(e) => {
-                e.stopPropagation();
-                setFullWidth((v) => !v);
-              }}
-              className={fullWidth ? "mx-auto h-auto w-full max-w-3xl cursor-zoom-out" : "max-h-full max-w-full cursor-zoom-in object-contain"}
-            />
-          </div>
-        </div>
-      )}
-    </>
+    <button onClick={onOpen} className="block overflow-hidden rounded-2xl ring-1 ring-gray-200" aria-label="ดูรูปขนาดเต็ม">
+      {/* ไม่ใช้ loading="lazy" + display:none ร่วมกัน เพราะเบราว์เซอร์จะไม่โหลดรูปที่ถูกซ่อน */}
+      {state === "loading" && <div className="h-48 w-48 animate-pulse bg-gray-200" />}
+      <img
+        src={src}
+        alt="รูปจากลูกค้า"
+        onLoad={() => setState("ok")}
+        onError={() => setState("error")}
+        className={`max-h-72 w-auto max-w-[16rem] object-cover ${state === "loading" ? "absolute h-px w-px opacity-0" : ""}`}
+      />
+    </button>
   );
 }
 

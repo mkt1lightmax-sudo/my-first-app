@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Link, Navigate } from "react-router-dom";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Link, Navigate, useMatch } from "react-router-dom";
 import { api } from "../../lib/api";
 import { type AssigneeCount,
   CHANNEL_COLORS,
@@ -20,28 +20,97 @@ import FilterSheet from "./FilterSheet";
 import AssigneeList from "./AssigneeList";
 import { pollWhileVisible } from "../../lib/poll";
 import TypingDots from "./TypingDots";
+import { useIsDesktop } from "../../lib/useMediaQuery";
 
 type View = "mine" | "all" | "deposit" | "closed";
+
+// มือถือ: รายชื่อกับห้องแชทเป็นคนละหน้า — จำรายการไว้ตอนกดเข้าห้อง กดกลับมาจะได้อยู่ตำแหน่งเดิม
+type Saved = {
+  staffId?: number;
+  at: number;
+  scrollTop: number;
+  view: View;
+  filters: ChatFilters;
+  search: string;
+  conversations: Conversation[];
+  counts: ChatCounts | null;
+  byAssignee: AssigneeCount[];
+  unassignedCount: { count: number; pending: number } | null;
+  orderedAt: number;
+};
+let saved: Saved | null = null;
+const SAVED_MAX_AGE = 30 * 60 * 1000;
+const TOP_ZONE = 8; // เลื่อนไม่เกินนี้ (px) ถือว่าอยู่บนสุด
+
+// เวลาของข้อความล่าสุดในรายการ — ลูกค้าที่ทักหลังเวลานี้ = "ข้อความใหม่"
+const newestAt = (list: Conversation[]) => Math.max(0, ...list.map((c) => new Date(c.last_message_at ?? 0).getTime()));
 
 export default function ChatListPage() {
   const { staff } = useAuth();
   const canReply = can(staff, "chat.reply");
-  const [view, setView] = useState<View>(canReply ? "all" : "all");
-  const [filters, setFilters] = useState<ChatFilters>(EMPTY_FILTERS);
+  const desktop = useIsDesktop();
+  const openId = Number(useMatch("/chat/:id")?.params.id) || null; // ห้องที่เปิดอยู่ด้านขวา (คอม)
+  const [restored] = useState(() => (saved && !desktop && saved.staffId === staff?.id && Date.now() - saved.at < SAVED_MAX_AGE ? saved : null));
+  const [view, setView] = useState<View>(restored?.view ?? "all");
+  const [filters, setFilters] = useState<ChatFilters>(restored?.filters ?? EMPTY_FILTERS);
   const [filterOpen, setFilterOpen] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [search, setSearch] = useState("");
-  const [debounced, setDebounced] = useState("");
+  const [searchOpen, setSearchOpen] = useState(!!restored?.search);
+  const [search, setSearch] = useState(restored?.search ?? "");
+  const [debounced, setDebounced] = useState(restored?.search.trim() ?? "");
 
-  const [conversations, setConversations] = useState<Conversation[] | null>(null);
-  const [counts, setCounts] = useState<ChatCounts | null>(null);
+  const [conversations, setConversations] = useState<Conversation[] | null>(restored?.conversations ?? null);
+  const [counts, setCounts] = useState<ChatCounts | null>(restored?.counts ?? null);
   const [error, setError] = useState<string | null>(null);
   const [tags, setTags] = useState<string[]>([]);
   const [accounts, setAccounts] = useState<ChatAccount[]>([]);
-  const [byAssignee, setByAssignee] = useState<AssigneeCount[]>([]);
+  const [byAssignee, setByAssignee] = useState<AssigneeCount[]>(restored?.byAssignee ?? []);
   const [typing, setTyping] = useState<Record<number, string>>({}); // ห้องที่คนอื่นในทีมกำลังพิมพ์ตอบ
-  const [unassignedCount, setUnassignedCount] = useState<{ count: number; pending: number } | null>(null);
+  const [unassignedCount, setUnassignedCount] = useState<{ count: number; pending: number } | null>(restored?.unassignedCount ?? null);
   const [assigneeOpen, setAssigneeOpen] = useState(false);
+
+  // ลำดับรายชื่อ "อยู่กับที่" ระหว่างไล่ตอบ (เลื่อนลงมาแล้ว / เปิดห้องแชทอยู่) — เฉพาะหน้าจอของคนนั้น
+  // เรียงใหม่เมื่อ: กดปุ่มข้อความใหม่ / เลื่อนกลับขึ้นบนสุด / กดแท็บ / เปลี่ยนตัวกรอง
+  const rootRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<Conversation[]>(restored?.conversations ?? []);
+  const orderedAt = useRef(restored?.orderedAt ?? 0);
+  const pinned = useRef(!!restored); // เพิ่งกลับจากห้องแชท (มือถือ)
+  const keepFirstLoad = useRef(!!restored);
+  const openIdRef = useRef(openId);
+  openIdRef.current = openId;
+  const reloadRef = useRef<(resort: boolean) => void>(() => {});
+  const [newCount, setNewCount] = useState(0);
+  // ตัวที่เลื่อนจริง: คอม = กล่องรายชื่อด้านซ้าย / มือถือ = ทั้งหน้า
+  const scroller = () => rootRef.current?.closest<HTMLElement>("[data-chat-list-scroll]") ?? (document.scrollingElement as HTMLElement | null);
+
+  useLayoutEffect(() => {
+    saved = null;
+    const el = scroller();
+    if (!el) return;
+    if (restored) el.scrollTop = restored.scrollTop;
+    let away = el.scrollTop > TOP_ZONE;
+    const onScroll = () => {
+      const now = el.scrollTop > TOP_ZONE;
+      if (away && !now) reloadRef.current(true);
+      away = now;
+    };
+    const target = el === document.scrollingElement ? window : el;
+    target.addEventListener("scroll", onScroll, { passive: true });
+    return () => target.removeEventListener("scroll", onScroll);
+  }, [restored]);
+
+  function resort() {
+    const el = scroller();
+    if (el && el.scrollTop > TOP_ZONE) el.scrollTop = 0; // ถึงบนสุดแล้วตัวจับการเลื่อนด้านบนจะเรียงใหม่ให้
+    else reloadRef.current(true);
+  }
+
+  function rememberPlace() {
+    if (desktop) return;
+    saved = {
+      staffId: staff?.id, at: Date.now(), scrollTop: scroller()?.scrollTop ?? 0,
+      view, filters, search, conversations: listRef.current, counts, byAssignee, unassignedCount, orderedAt: orderedAt.current,
+    };
+  }
 
   useEffect(() => {
     api.get<{ ok: true; tags: string[] }>("/chat/tags").then((d) => setTags(d.tags)).catch(() => {});
@@ -67,28 +136,65 @@ export default function ChatListPage() {
     if (filters.assignees.length) p.set("assignees", filters.assignees.join(","));
     if (debounced) p.set("q", debounced);
 
-    function load() {
+    let stopped = false;
+    let latest = 0;
+    // resort = เรียงใหม่ตามเวลา; ไม่ใช่ = ถ้ากำลังไล่ตอบอยู่ อัปเดตข้อมูลแต่ไม่ขยับลำดับ
+    function load(resort = false) {
+      const request = ++latest;
+      const shown = listRef.current;
+      const hold = () => !resort && shown.length > 0 && (pinned.current || openIdRef.current !== null || (scroller()?.scrollTop ?? 0) > TOP_ZONE);
+      if (resort) pinned.current = false;
+      // ขอข้อมูลของคนที่โชว์อยู่มาด้วย แม้หลุดจากรายการแล้ว (เช่น เพิ่งปิดทิกเก็ต)
+      const keep = hold() ? `&keep=${shown.map((c) => c.id).join(",")}` : "";
       api
         .get<{
           ok: true;
           conversations: Conversation[];
+          kept?: Conversation[];
           counts: ChatCounts;
           byAssignee?: AssigneeCount[];
           unassignedCount?: { count: number; pending: number } | null;
           typing?: Record<number, string>;
-        }>(`/chat/conversations?${p}`)
+        }>(`/chat/conversations?${p}${keep}`)
         .then((d) => {
-          setConversations(d.conversations);
+          if (stopped || request !== latest) return;
+          if (keep && hold()) {
+            const fresh = new Map([...d.conversations, ...(d.kept ?? [])].map((c) => [c.id, c]));
+            listRef.current = shown.flatMap((c) => fresh.get(c.id) ?? []);
+            setNewCount(
+              d.conversations.filter(
+                (c) => c.unread_count > 0 && c.id !== openIdRef.current && new Date(c.last_inbound_at ?? 0).getTime() > orderedAt.current
+              ).length
+            );
+          } else {
+            listRef.current = d.conversations;
+            orderedAt.current = newestAt(d.conversations);
+            setNewCount(0);
+          }
+          setConversations(listRef.current);
           setCounts(d.counts);
           setByAssignee(d.byAssignee ?? []);
           setUnassignedCount(d.unassignedCount ?? null);
           setTyping(d.typing ?? {});
           setError(null);
         })
-        .catch(() => setError("โหลดรายการแชทไม่สำเร็จ"));
+        .catch(() => {
+          if (!stopped && request === latest) setError("โหลดรายการแชทไม่สำเร็จ");
+        });
     }
-    load();
-    return pollWhileVisible(load, 10000); // เช็กข้อความใหม่ทุก 10 วินาที (เฉพาะตอนเปิดดูหน้าจอ)
+    reloadRef.current = load;
+    if (keepFirstLoad.current) load();
+    else {
+      const el = scroller();
+      if (el) el.scrollTop = 0;
+      load(true);
+    }
+    keepFirstLoad.current = false;
+    const stopPolling = pollWhileVisible(() => load(), 10000); // เช็กข้อความใหม่ทุก 10 วินาที (เฉพาะตอนเปิดดูหน้าจอ)
+    return () => {
+      stopped = true;
+      stopPolling();
+    };
   }, [view, filters, debounced]);
 
   if (staff && !can(staff, "chat.view")) return <Navigate to="/" replace />;
@@ -113,7 +219,7 @@ export default function ChatListPage() {
   ];
 
   return (
-    <div className="-mx-4 -mt-5">
+    <div ref={rootRef} className="-mx-4 -mt-5">
       {/* หัวหน้า: ชื่อ + ค้นหา + ตัวกรอง */}
       {/* -top-5 ชดเชย padding ของ <main> เพื่อไม่ให้แถบนี้ทับรายการด้านล่าง */}
       <div className="sticky -top-5 z-10 bg-gray-50/95 px-4 pb-3 pt-4 backdrop-blur">
@@ -166,7 +272,7 @@ export default function ChatListPage() {
           {tabs.map((t) => (
             <button
               key={t.value}
-              onClick={() => setView(t.value)}
+              onClick={() => (t.value === view ? resort() : setView(t.value))}
               className={`flex flex-auto items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1 py-2 text-sm font-medium transition ${
                 view === t.value ? "bg-white text-brand-navy shadow-sm" : "text-gray-500"
               }`}
@@ -211,7 +317,13 @@ export default function ChatListPage() {
         {filters.spam && (
           <div className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">กำลังดูแชทที่ทำเครื่องหมายว่าสแปม</div>
         )}
+
+        {/* คอม: ลอยใต้แถบหัว ทับรายการ (ไม่ดันรายการให้ขยับ) */}
+        {desktop && newCount > 0 && <NewMessagesButton count={newCount} onClick={resort} className="absolute top-full mt-1" />}
       </div>
+
+      {/* มือถือ: แถบหัวเลื่อนหายไปกับหน้า ปุ่มจึงค้างบนจอแทน */}
+      {!desktop && newCount > 0 && <NewMessagesButton count={newCount} onClick={resort} className="fixed top-3 z-20" />}
 
       {isOwner(staff) && accounts.length === 0 && (
         <Link to="/chat/accounts" className="mx-4 mb-3 block rounded-2xl bg-brand-navy/5 p-4 text-sm text-brand-navy">
@@ -226,7 +338,14 @@ export default function ChatListPage() {
 
       <div className="divide-y divide-gray-100 bg-white">
         {conversations?.map((c) => (
-          <ConversationRow key={c.id} c={c} typing={typing[c.id]} />
+          <ConversationRow
+            key={c.id}
+            c={c}
+            typing={typing[c.id]}
+            selected={c.id === openId}
+            justClosed={c.status === "closed" && (view === "all" || view === "mine")}
+            onOpen={rememberPlace}
+          />
         ))}
       </div>
 
@@ -282,10 +401,38 @@ export default function ChatListPage() {
   );
 }
 
-function ConversationRow({ c, typing }: { c: Conversation; typing?: string }) {
+function NewMessagesButton({ count, onClick, className }: { count: number; onClick: () => void; className: string }) {
+  return (
+    <button
+      onClick={onClick}
+      className={`left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-brand-red px-4 py-2 text-sm font-semibold text-white shadow-lg ${className}`}
+    >
+      ↑ มีข้อความใหม่ {count} แชท
+    </button>
+  );
+}
+
+function ConversationRow({
+  c,
+  typing,
+  selected,
+  justClosed,
+  onOpen,
+}: {
+  c: Conversation;
+  typing?: string;
+  selected: boolean; // ห้องที่เปิดอยู่
+  justClosed: boolean; // ปิดทิกเก็ตแล้ว รอหายไปตอนเรียงใหม่
+  onOpen: () => void;
+}) {
   const unread = c.unread_count > 0;
   return (
-    <Link to={`/chat/${c.id}`} className="flex gap-3 px-4 py-3.5 transition active:bg-gray-50">
+    <Link
+      to={`/chat/${c.id}`}
+      onClick={onOpen}
+      aria-current={selected ? "page" : undefined}
+      className={`flex gap-3 px-4 py-3.5 transition ${selected ? "bg-brand-navy/8 shadow-[inset_4px_0_0_var(--color-brand-navy)]" : "active:bg-gray-50"} ${justClosed ? "opacity-50" : ""}`}
+    >
       <Avatar url={c.picture_url} channel={c.channel} />
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2">
@@ -320,6 +467,7 @@ function ConversationRow({ c, typing }: { c: Conversation; typing?: string }) {
             <UserIcon className="h-3 w-3" />
             {c.assigned_staff_name ?? "ยังไม่มีคนดูแล"}
           </Pill>
+          {justClosed && <Pill tone="gray">ปิดแล้ว</Pill>}
           {c.deposit_amount !== null && <Pill tone="green">{formatDeposit(c)}</Pill>}
           {c.last_message_direction === "in" && c.status === "open" && <Pill tone="amber">รอตอบ</Pill>}
           {c.account_name && <Pill tone="gray">{c.account_name}</Pill>}
