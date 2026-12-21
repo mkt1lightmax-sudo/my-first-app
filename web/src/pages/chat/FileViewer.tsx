@@ -40,10 +40,10 @@ export default function FileViewer({ m, onClose }: { m: ChatMessage; onClose: ()
     <div className="fixed inset-0 z-50 flex flex-col bg-gray-900" role="dialog" aria-label="ดูไฟล์">
       <div className="flex flex-shrink-0 items-center gap-2 p-3 text-white">
         <span className="min-w-0 flex-1 truncate text-sm">📄 {name}</span>
-        <button onClick={save} disabled={busy} className="flex h-11 items-center whitespace-nowrap rounded-full bg-white/15 px-4 text-sm hover:bg-white/25 disabled:opacity-50">
+        <button onClick={save} disabled={busy} className="flex h-9 items-center whitespace-nowrap rounded-full bg-white/15 px-3 text-sm hover:bg-white/25 disabled:opacity-50">
           {busy ? "กำลังโหลด…" : touch ? "⬇ บันทึก / แชร์" : "⬇ ดาวน์โหลด"}
         </button>
-        <button onClick={onClose} aria-label="ปิด" className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full bg-white text-xl font-semibold text-gray-900">
+        <button onClick={onClose} aria-label="ปิด" className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-white text-base font-semibold text-gray-900">
           ✕
         </button>
       </div>

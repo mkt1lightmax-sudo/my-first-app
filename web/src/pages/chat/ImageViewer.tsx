@@ -66,17 +66,17 @@ export default function ImageViewer({ images, startId, onClose }: { images: Chat
         </span>
         <button
           onClick={() => saveUrl(src, `lightmax-${Date.now()}.jpg`).catch((err) => window.alert(err instanceof Error ? err.message : "บันทึกไม่สำเร็จ"))}
-          className="flex h-11 items-center whitespace-nowrap rounded-full bg-white/15 px-4 hover:bg-white/25"
+          className="flex h-9 items-center whitespace-nowrap rounded-full bg-white/15 px-3 hover:bg-white/25"
         >
           ⬇ บันทึก / แชร์
         </button>
         {/* มือถือ/แอปที่ติดตั้งไว้ไม่มีแท็บ — เปิดแท็บใหม่แล้วกลับมาไม่ได้ จึงมีเฉพาะบนคอม */}
         {!touch && (
-          <a href={src} target="_blank" rel="noreferrer" className="flex h-11 items-center whitespace-nowrap px-2 underline">
+          <a href={src} target="_blank" rel="noreferrer" className="flex h-9 items-center whitespace-nowrap px-2 underline">
             เปิดในแท็บใหม่
           </a>
         )}
-        <button onClick={onClose} aria-label="ปิด" className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full bg-white text-xl font-semibold text-gray-900">
+        <button onClick={onClose} aria-label="ปิด" className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-white text-base font-semibold text-gray-900">
           ✕
         </button>
       </div>
