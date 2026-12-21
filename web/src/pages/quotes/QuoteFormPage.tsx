@@ -56,6 +56,7 @@ function emptyQuote(s: QuoteSettings, branchCode: string | null): QuoteData {
     billDisc: 0,
     vat: s.defaults.vat,
     notes: s.notes,
+    surveyDep: 5000, // มัดจำค่าสำรวจ (ตรงกับ SURVEY_DEPOSIT ฝั่ง server)
   };
 }
 
@@ -128,6 +129,7 @@ export default function QuoteFormPage() {
             data.issueDate = bangkokToday();
             data.notes = notesFor(st.settings, st.settings.packages.find((p) => p.id === d.main?.[0]?.pkgId)?.kw ?? d.systemKw);
             data.priceMode = "ex";
+            data.surveyDep = 5000;
             delete data.company;
             delete data.bank;
           }

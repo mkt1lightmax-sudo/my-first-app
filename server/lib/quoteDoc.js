@@ -1,7 +1,7 @@
 // สร้าง/ตรวจข้อมูลใบเสนอราคาก่อนบันทึก — เซิร์ฟเวอร์เป็นคนตัดสินเสมอ (ไม่เชื่อตัวเลขจากหน้าเว็บ)
 // เซล: ราคา/ข้อความดึงจากการตั้งค่า, ใส่ส่วนลดไม่ได้, VAT/หมายเหตุใช้ค่ากลาง, ราคาแบบก่อน VAT เท่านั้น
 const crypto = require("crypto");
-const { computeTotals, r2, isPpsSmall, notesFor } = require("./quoteCalc");
+const { computeTotals, r2, isPpsSmall, notesFor, SURVEY_DEPOSIT } = require("./quoteCalc");
 
 class QuoteError extends Error {}
 
@@ -243,8 +243,8 @@ function buildQuote(input, settings, opts = {}) {
     payMode,
     loanText: payMode === "loan" ? str(q.loanText, 300) : "",
     ...(loanBank ? { loanBank, loanBankLabel: lb.label } : {}),
-    // มัดจำค่าสำรวจ — ตอนนี้เปิดเฉพาะใบที่ตั้งไว้แล้ว (คงค่าเดิมของใบ)
-    ...(Number(keep?.surveyDep) > 0 ? { surveyDep: Number(keep.surveyDep) } : {}),
+    // มัดจำค่าสำรวจ — ใบใหม่ได้ 5,000 (ใช้จริงเฉพาะเงินสดที่ไม่ใช่ 3–4.99 kWp) / แก้ใบเดิม: คงค่าเดิมของใบ
+    ...(keep ? (Number(keep.surveyDep) > 0 ? { surveyDep: Number(keep.surveyDep) } : {}) : { surveyDep: SURVEY_DEPOSIT }),
     billDisc,
     vat,
     notes,

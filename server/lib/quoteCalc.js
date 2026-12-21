@@ -17,6 +17,7 @@ function lineAmount(l) {
 // มัดจำจองสิทธิ์ 1,000 บาท — ถ้ามีส่วนเกิน หักจากส่วนเกิน / ถ้าไม่มี คืนให้ลูกค้าเมื่อติดตั้งเสร็จ
 const PPS_MAX = 75000;
 const PPS_DEPOSIT = 1000;
+const SURVEY_DEPOSIT = 5000;
 const isPpsSmall = (q) => Number(q.systemKw) >= 3 && Number(q.systemKw) < 5;
 // มัดจำค่าสำรวจ (ใบเงินสดที่ไม่ใช่ 3–4.99 kWp): q.surveyDep จ่ายก่อนเข้าสำรวจ แล้วหักออกจากงวดสุดท้าย — เฉพาะใบที่ตั้งไว้
 function ppsInstallments(total) {
@@ -113,4 +114,4 @@ function bahtText(amount) {
 const notesFor = (settings, kw) =>
   isPpsSmall({ systemKw: kw }) && Array.isArray(settings.notesSmall) && settings.notesSmall.length ? settings.notesSmall : settings.notes;
 
-module.exports = { computeTotals, lineAmount, bahtText, r2, isPpsSmall, notesFor };
+module.exports = { SURVEY_DEPOSIT, computeTotals, lineAmount, bahtText, r2, isPpsSmall, notesFor };
