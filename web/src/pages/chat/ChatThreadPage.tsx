@@ -10,6 +10,7 @@ import ShopStickerPicker, { type ShopSticker } from "./ShopStickerPicker";
 import MessageContent, { isBareMedia, isPhoto, thumbUrl, TYPE_LABELS } from "./MessageContent";
 import ImageViewer from "./ImageViewer";
 import FileViewer from "./FileViewer";
+import { preloadPdfjs } from "./pdfLoader";
 import { Avatar } from "./ChatListPage";
 import CustomerPanel from "./CustomerPanel";
 import { useAuth } from "../../context/AuthContext";
@@ -30,6 +31,11 @@ export default function ChatThreadPage() {
   const canReply = can(me, "chat.reply") && !viewOnly;
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  // มือถือ: แชทนี้มีไฟล์ PDF → โหลดตัวอ่าน PDF ไว้ก่อน กดเปิดแล้วขึ้นเร็ว
+  const hasPdf = messages.some((m) => m.message_type === "file" && /\.pdf$/i.test(String(m.meta?.fileName || m.text || "")));
+  useEffect(() => {
+    if (hasPdf && window.matchMedia("(pointer: coarse)").matches) preloadPdfjs();
+  }, [hasPdf]);
   // การ์ดที่ Messenger สร้างเอง (เช่น การ์ดสลิป/ขอโอนเงิน) ไม่มีข้อมูลให้แสดง — การ์ดติดกันรวมเป็นบรรทัดเดียว
   const shown = useMemo(() => {
     const out: { m: ChatMessage; cards: number }[] = [];
