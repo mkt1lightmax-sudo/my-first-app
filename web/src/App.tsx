@@ -1,5 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider } from './context/AuthContext'
+import SiteSurveyListPage from './pages/siteSurveys/SiteSurveyListPage'
+import SiteSurveyPage from './pages/siteSurveys/SiteSurveyPage'
 import ProtectedRoute, { RequirePermission } from './components/ProtectedRoute'
 import Layout from './components/Layout'
 import DashboardPage from './pages/DashboardPage'
@@ -51,6 +53,8 @@ function App() {
               <Route path="/chat/accounts" element={<ChatAccountsPage />} />
               <Route path="/chat/stickers" element={<ShopStickersPage />} />
               <Route path="/quotes/settings" element={<QuoteSettingsPage />} />
+              <Route path="/site-surveys" element={<SiteSurveyListPage />} />
+              <Route path="/site-surveys/:id" element={<SiteSurveyPage />} />
               <Route path="/quotes" element={<RequirePermission permission="quotes.view"><QuoteListPage /></RequirePermission>} />
               <Route path="/quotes/new" element={<RequirePermission permission="quotes.create"><QuoteFormPage /></RequirePermission>} />
               <Route path="/quotes/:id" element={<RequirePermission permission="quotes.view"><QuoteViewPage /></RequirePermission>} />

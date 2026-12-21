@@ -194,6 +194,16 @@ export default function Layout() {
                   ตั้งค่าใบเสนอราคา
                 </Link>
               )}
+              {isOwner(staff) && (
+                <Link
+                  to="/site-surveys"
+                  onClick={() => setMenuOpen(false)}
+                  className="mt-2 flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+                >
+                  <span className="w-4 text-center text-sm leading-none">📷</span>
+                  สำรวจหน้างาน (ภาคผนวก ข)
+                </Link>
+              )}
 
               {can(staff, "chat.view") && <NotificationSettings />}
 

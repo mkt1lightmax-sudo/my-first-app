@@ -60,6 +60,7 @@ app.use("/api/time-off", timeOffRouter);
 app.use("/api/chat", chatRouter);
 app.use("/api/push", pushRouter);
 app.use("/api/quotes", quotesRouter);
+app.use("/api/site-surveys", require("./routes/siteSurveys"));
 
 app.use((req, res) => {
   res.status(404).json({ ok: false, error: "not found" });

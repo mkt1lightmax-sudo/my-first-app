@@ -1,0 +1,406 @@
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { useAuth } from "../../context/AuthContext";
+import { api, ApiError } from "../../lib/api";
+import {
+  SLOTS,
+  getFix,
+  photoUrl,
+  requiredMissing,
+  stampPhoto,
+  uploadPhoto,
+  PortraitError,
+  type Fix,
+  type SiteJob,
+  type SiteSettings,
+  type SlotDef,
+} from "../../lib/siteSurvey";
+import { printSiteSurvey } from "../../lib/siteSurveyPaper";
+import SignaturePad from "./SignaturePad";
+
+type Company = { name?: string; address?: string; phone?: string };
+const input = "w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-brand-navy focus:outline-none";
+const card = "rounded-2xl border bg-white p-4";
+
+export default function SiteSurveyPage() {
+  const { id } = useParams();
+  const nav = useNavigate();
+  const { staff } = useAuth();
+  const [job, setJob] = useState<SiteJob | null>(null);
+  const [settings, setSettings] = useState<SiteSettings | null>(null);
+  const [company, setCompany] = useState<Company>({});
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState<"idle" | "saving" | "saved">("idle");
+  const [fix, setFix] = useState<Fix>(null);
+  const [gpsAsked, setGpsAsked] = useState(false);
+  const [busySlot, setBusySlot] = useState<string | null>(null);
+  const [signing, setSigning] = useState<"owner" | "engineer" | null>(null);
+  const [engineerId, setEngineerId] = useState("");
+  const pending = useRef<{ slot: SlotDef; idx: number } | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const drawRef = useRef<HTMLInputElement>(null);
+  const dirty = useRef(false);
+
+  useEffect(() => {
+    api
+      .get<{ job: SiteJob; settings: SiteSettings }>(`/site-surveys/${id}`)
+      .then((r) => {
+        setJob(r.job);
+        setSettings(r.settings);
+      })
+      .catch((e) => setError(e instanceof ApiError ? e.message : "โหลดไม่สำเร็จ"));
+    api
+      .get<{ settings: { company: Company } | null }>("/quotes/settings")
+      .then((r) => setCompany(r.settings?.company || {}))
+      .catch(() => {});
+    // ขอพิกัดไว้ก่อน (ถามสิทธิ์ครั้งแรก) — ใช้ประทับบนรูป
+    getFix().then((f) => {
+      setFix(f);
+      setGpsAsked(true);
+    });
+  }, [id]);
+
+  // บันทึกอัตโนมัติ 1.5 วิหลังแก้ข้อมูล
+  useEffect(() => {
+    if (!job || !dirty.current) return;
+    setSaved("saving");
+    const h = setTimeout(async () => {
+      try {
+        await api.put(`/site-surveys/${job.id}`, { data: job.data, sig: job.sig, status: job.status });
+        dirty.current = false;
+        setSaved("saved");
+      } catch (e) {
+        setError(e instanceof ApiError ? e.message : "บันทึกไม่สำเร็จ");
+        setSaved("idle");
+      }
+    }, 1500);
+    return () => clearTimeout(h);
+  }, [job]);
+
+  if (error && !job) return <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>;
+  if (!job || !settings) return <p className="text-sm text-gray-500">กำลังโหลด…</p>;
+  const d = job.data;
+  const set = (patch: Record<string, string>) => {
+    dirty.current = true;
+    setJob({ ...job, data: { ...job.data, ...patch } });
+  };
+  const setSig = (sig: SiteJob["sig"]) => {
+    dirty.current = true;
+    setJob({ ...job, sig });
+  };
+
+  function shoot(slot: SlotDef, idx: number) {
+    pending.current = { slot, idx };
+    (slot.drawing ? drawRef : fileRef).current?.click();
+  }
+
+  async function onFile(file: File | undefined) {
+    const p = pending.current;
+    if (!file || !p || !job) return;
+    const key = `${p.slot.key}-${p.idx}`;
+    setBusySlot(key);
+    setError("");
+    try {
+      const at = new Date();
+      const f = p.slot.drawing ? null : (await getFix(6000)) || fix;
+      if (f) setFix(f);
+      const blob = await stampPhoto(
+        file,
+        p.slot.drawing ? null : { at, fix: f, address: d.address || "", customer: d.customerName || "", staff: staff?.name || "" }
+      );
+      const photos = await uploadPhoto(job.id, p.slot.key, p.idx, blob, at, f);
+      setJob((j) => (j ? { ...j, photos } : j));
+    } catch (e) {
+      setError(e instanceof PortraitError ? e.message : e instanceof Error ? e.message : "ถ่ายรูปไม่สำเร็จ");
+    } finally {
+      setBusySlot(null);
+      if (fileRef.current) fileRef.current.value = "";
+      if (drawRef.current) drawRef.current.value = "";
+    }
+  }
+
+  async function removePhoto(slot: string, idx: number) {
+    if (!job || !confirm("ลบรูปนี้?")) return;
+    const r = await api.delete<{ photos: SiteJob["photos"] }>(`/site-surveys/${job.id}/photos?slot=${slot}&idx=${idx}`);
+    setJob({ ...job, photos: r.photos });
+  }
+
+  const missing = requiredMissing(job.photos);
+  const radio = (k: string, opts: [string, string][]) => (
+    <div className="flex flex-wrap gap-1.5">
+      {opts.map(([v, label]) => (
+        <button
+          key={v}
+          type="button"
+          onClick={() => set({ [k]: d[k] === v ? "" : v })}
+          className={`rounded-full border px-3 py-1 text-sm ${d[k] === v ? "border-brand-navy bg-brand-navy text-white" : "border-gray-200 bg-white text-gray-700"}`}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+  const yn = (k: string) => radio(k, [["yes", "มี"], ["no", "ไม่มี"]]);
+  const text = (k: string, label: string, unit = "", mode: "text" | "decimal" = "text") => (
+    <label className="block">
+      <span className="text-xs text-gray-500">{label}</span>
+      <div className="flex items-center gap-1.5">
+        <input className={input} inputMode={mode} value={d[k] || ""} onChange={(e) => set({ [k]: e.target.value })} />
+        {unit && <span className="shrink-0 text-xs text-gray-500">{unit}</span>}
+      </div>
+    </label>
+  );
+  const row = (label: string, el: React.ReactNode) => (
+    <div>
+      <div className="mb-1 text-xs text-gray-500">{label}</div>
+      {el}
+    </div>
+  );
+
+  return (
+    <div className="space-y-4 pb-10">
+      <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
+      <input ref={drawRef} type="file" accept="image/*" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
+
+      <div className="flex items-start gap-3">
+        <Link to="/site-surveys" className="mt-1 text-sm text-gray-500">
+          ←
+        </Link>
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-lg font-bold text-gray-900">{d.customerName || "-"}</h1>
+          <p className="text-xs text-gray-500">
+            SV-{String(job.id).padStart(4, "0")} · {saved === "saving" ? "กำลังบันทึก…" : saved === "saved" ? "บันทึกแล้ว ✓" : "บันทึกอัตโนมัติ"}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => !printSiteSurvey(job, settings, company) && setError("เบราว์เซอร์บล็อกหน้าต่างพิมพ์ — อนุญาตป๊อปอัปแล้วลองใหม่")}
+          className="rounded-lg bg-brand-navy px-3 py-2 text-sm font-medium text-white"
+        >
+          📄 PDF
+        </button>
+      </div>
+      {error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+      {gpsAsked && !fix && (
+        <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
+          ยังไม่ได้พิกัด GPS — เปิด Location ในมือถือ และอนุญาตให้แอปใช้ตำแหน่ง รูปจะได้มีพิกัดประทับ
+        </p>
+      )}
+
+      {/* ---- รูปถ่าย ---- */}
+      <section className={card}>
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="font-semibold text-gray-900">รูปถ่าย (แนวนอน มี Time Stamp)</h2>
+          <span className={`text-xs ${missing ? "text-amber-700" : "text-green-700"}`}>{missing ? `ขาดอีก ${missing} รูป` : "ครบแล้ว ✓"}</span>
+        </div>
+        <div className="space-y-3">
+          {SLOTS.map((s) => (
+            <div key={s.key}>
+              <div className="mb-1 text-xs font-medium text-gray-700">
+                {s.label}
+                {s.drawing && <span className="font-normal text-gray-400"> · รูปวาด/ถ่ายจากกระดาษ</span>}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {Array.from({ length: s.count }, (_, i) => {
+                  const p = job.photos[s.key]?.[i];
+                  const busy = busySlot === `${s.key}-${i}`;
+                  return p ? (
+                    <div key={i} className="relative">
+                      <img src={photoUrl(p)} alt={s.label} className="aspect-[4/3] w-full rounded-lg border object-cover" />
+                      <div className="absolute right-1 top-1 flex gap-1">
+                        <button type="button" onClick={() => shoot(s, i)} className="rounded-full bg-white/90 px-2 py-0.5 text-xs shadow">
+                          ถ่ายใหม่
+                        </button>
+                        <button type="button" onClick={() => removePhoto(s.key, i)} className="rounded-full bg-white/90 px-2 py-0.5 text-xs text-red-600 shadow">
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      key={i}
+                      type="button"
+                      disabled={busy || busySlot !== null}
+                      onClick={() => shoot(s, i)}
+                      className="flex aspect-[4/3] w-full flex-col items-center justify-center rounded-lg border-2 border-dashed border-gray-300 bg-gray-50 text-sm text-gray-500 disabled:opacity-60"
+                    >
+                      {busy ? "กำลังอัปโหลด…" : s.drawing ? "🖼 เลือกรูป" : "📷 ถ่ายรูป"}
+                      {s.optional && !busy && <span className="text-[11px] text-gray-400">(ถ้ามี)</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* ---- ส่วนที่ 1 ---- */}
+      <section className={`${card} space-y-3`}>
+        <h2 className="font-semibold text-gray-900">1. ข้อมูลทั่วไป</h2>
+        {text("surveyDate", "วันที่สำรวจ (ปี-เดือน-วัน)")}
+        {text("customerName", "ชื่อ – นามสกุล/สถานที่ ผู้ขอติดตั้ง")}
+        {text("phone", "โทรศัพท์")}
+        {text("address", "ที่อยู่")}
+        <div className="flex items-end gap-2">
+          <div className="flex-1">{text("gps", "พิกัด GPS")}</div>
+          <button
+            type="button"
+            onClick={async () => {
+              const f = await getFix();
+              if (f) {
+                setFix(f);
+                set({ gps: `${f.lat.toFixed(6)}, ${f.lng.toFixed(6)}` });
+              } else setError("หาพิกัดไม่ได้ — เปิด Location ในมือถือก่อน");
+            }}
+            className="shrink-0 rounded-lg border px-3 py-2 text-xs"
+          >
+            📍 ตำแหน่งตอนนี้
+          </button>
+        </div>
+        {text("meterNo", "เลขที่มิเตอร์ของการไฟฟ้า")}
+      </section>
+
+      {/* ---- ส่วนที่ 2 ---- */}
+      <section className={`${card} space-y-3`}>
+        <h2 className="font-semibold text-gray-900">2. การสำรวจพื้นที่หน้างานจริง</h2>
+        {row("2.1 รูปแบบการติดตั้ง", radio("installType", [["rooftop", "บนหลังคา"], ["ground", "บนพื้น"], ["floating", "บนแหล่งน้ำ"]]))}
+        {text("area", "2.2 พื้นที่ติดตั้ง โดยประมาณ", "ตร.ม.", "decimal")}
+        {row("2.3 ระบบ Solar เดิม", yn("existingSolar"))}
+        <div className="grid grid-cols-2 gap-2">
+          {text("roofAge", "อายุหลังคา", "ปี", "decimal")}
+          {text("roofArea", "พื้นที่หลังคาจริง", "ตร.ม.", "decimal")}
+          {text("roofDir", "หลังคาหันทิศ")}
+          {text("floors", "ความสูงอาคาร", "ชั้น", "decimal")}
+        </div>
+        {row("ช่องแสง", yn("skylight"))}
+        {row("ลูกหมุน", yn("ventilator"))}
+        {row("ระบบล่อฟ้า", yn("lightning"))}
+        {row("ลอนหลังคา", radio("roofSeam", [["lfeet", "L-Feet"], ["klip", "KlipLock"]]))}
+        {row(
+          "รูปทรงหลังคา",
+          radio(
+            "roofShape",
+            ["หน้าจั่ว", "ปั้นหยา", "เพิงหมาแหงน", "ทรงมะนิลา", "ทรงโมเดิร์น/แบน", "ผีเสื้อ", "other"].map((s) => [s, s === "other" ? "อื่นๆ" : s] as [string, string])
+          )
+        )}
+        {d.roofShape === "other" && text("roofShapeOther", "รูปทรงอื่นๆ")}
+      </section>
+
+      {/* ---- ส่วนที่ 3 ---- */}
+      <section className={`${card} space-y-3`}>
+        <h2 className="font-semibold text-gray-900">3. สรุปปริมาณการติดตั้ง</h2>
+        {row("ชนิดแผง", radio("panelType", [["n", "N-Type"], ["p", "P-Type"]]))}
+        <div className="grid grid-cols-2 gap-2">
+          {text("panelCount", "จำนวนแผง", "แผ่น", "decimal")}
+          {text("kwp", "รวมขนาดติดตั้ง", "kWp", "decimal")}
+          {text("invKw", "อินเวอร์เตอร์ ขนาด", "kW", "decimal")}
+          {text("invCount", "จำนวน", "เครื่อง", "decimal")}
+          {text("waterPos", "ระบบน้ำ ตำแหน่ง")}
+          {text("waterLen", "ความยาว", "เมตร", "decimal")}
+          {text("zeroPos", "กันย้อน ตำแหน่ง")}
+          {text("zeroType", "ประเภท")}
+          {text("injPos", "จุดเชื่อมต่อ ตำแหน่ง")}
+          {text("injAt", "ขนาดพิกัด", "AT", "decimal")}
+          {text("dcLen", "สาย DC ความยาว", "เมตร", "decimal")}
+          {text("dcSize", "ขนาด", "ตร.มม.", "decimal")}
+          {text("acLen", "สาย AC ความยาว", "เมตร", "decimal")}
+          {text("acSize", "ขนาด", "ตร.มม.", "decimal")}
+          {text("commLen", "สายสื่อสาร ความยาว", "เมตร", "decimal")}
+          {text("commSize", "ขนาด", "ตร.มม.", "decimal")}
+        </div>
+        {text("notes", "ข้อมูลอื่น ๆ เพิ่มเติม")}
+      </section>
+
+      {/* ---- ลายเซ็น ---- */}
+      <section className={`${card} space-y-3`}>
+        <h2 className="font-semibold text-gray-900">ลายเซ็น</h2>
+        <SigRow
+          title="ผู้ว่าจ้าง/เจ้าของ/ผู้แทน"
+          sig={job.sig.owner}
+          onSign={() => setSigning("owner")}
+          onClear={() => setSig({ ...job.sig, owner: undefined })}
+        />
+        <div>
+          <select className={input} value={engineerId} onChange={(e) => setEngineerId(e.target.value)}>
+            <option value="">— เลือกวิศวกรผู้ตรวจสอบ —</option>
+            {settings.engineers.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.name} {e.license ? `(${e.license})` : ""}
+              </option>
+            ))}
+          </select>
+          {!settings.engineers.length && <p className="mt-1 text-xs text-gray-500">ยังไม่มีรายชื่อวิศวกร — เพิ่มได้ที่ ⚙ ตั้งค่า ในหน้ารายการงาน</p>}
+        </div>
+        <SigRow
+          title="วิศวกรผู้ตรวจสอบ"
+          sig={job.sig.engineer}
+          disabled={!engineerId && !job.sig.engineer}
+          onSign={() => setSigning("engineer")}
+          onClear={() => setSig({ ...job.sig, engineer: undefined })}
+        />
+      </section>
+
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            dirty.current = true;
+            setJob({ ...job, status: job.status === "done" ? "draft" : "done" });
+          }}
+          className={`flex-1 rounded-xl py-3 text-sm font-semibold ${job.status === "done" ? "border" : "bg-green-600 text-white"}`}
+        >
+          {job.status === "done" ? "เปลี่ยนกลับเป็นร่าง" : "✓ สำรวจเสร็จแล้ว"}
+        </button>
+        <button
+          type="button"
+          onClick={async () => {
+            if (!confirm("ลบงานสำรวจนี้ทั้งหมด รวมรูปถ่าย?")) return;
+            await api.delete(`/site-surveys/${job.id}`);
+            nav("/site-surveys");
+          }}
+          className="rounded-xl border border-red-200 px-4 text-sm text-red-600"
+        >
+          ลบงาน
+        </button>
+      </div>
+
+      {signing && (
+        <SignaturePad
+          title={signing === "owner" ? `เซ็นชื่อ: ${d.customerName || "เจ้าของ"}` : "เซ็นชื่อ: วิศวกรผู้ตรวจสอบ"}
+          onCancel={() => setSigning(null)}
+          onDone={(img) => {
+            const at = new Date().toISOString();
+            if (signing === "owner") setSig({ ...job.sig, owner: { img, name: d.customerName || "", at } });
+            else {
+              const e = settings.engineers.find((x) => x.id === engineerId);
+              setSig({ ...job.sig, engineer: { img, name: e?.name || job.sig.engineer?.name || "", license: e?.license || job.sig.engineer?.license || "", at } });
+            }
+            setSigning(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function SigRow({ title, sig, disabled, onSign, onClear }: { title: string; sig?: { img: string; name: string }; disabled?: boolean; onSign: () => void; onClear: () => void }) {
+  return (
+    <div className="flex items-center gap-3 rounded-xl border p-3">
+      <div className="min-w-0 flex-1">
+        <div className="text-xs text-gray-500">{title}</div>
+        {sig ? <img src={sig.img} alt="ลายเซ็น" className="mt-1 h-12" /> : <div className="text-sm text-gray-400">ยังไม่เซ็น</div>}
+        {sig?.name && <div className="text-xs text-gray-600">({sig.name})</div>}
+      </div>
+      {sig ? (
+        <button type="button" onClick={onClear} className="text-xs text-red-600">
+          ลบลายเซ็น
+        </button>
+      ) : (
+        <button type="button" disabled={disabled} onClick={onSign} className="rounded-lg bg-brand-navy px-3 py-2 text-sm text-white disabled:opacity-40">
+          ✍ เซ็น
+        </button>
+      )}
+    </div>
+  );
+}
