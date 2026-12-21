@@ -78,6 +78,8 @@ export default function ChatThreadPage() {
   const [ticketOpen, setTicketOpen] = useState(false);
   const [depositOpen, setDepositOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState(false); // กำลังลากไฟล์มาวาง
+  const dragDepth = useRef(0);
   const [typing, setTyping] = useState<string[]>([]); // คนอื่นในทีมที่กำลังพิมพ์ตอบห้องนี้
   const lastTypingPing = useRef(0);
   const scrollRef = useRef<HTMLDivElement>(null); // กล่องที่เลื่อนดูข้อความ
@@ -339,9 +341,49 @@ export default function ChatThreadPage() {
 
   const hoursLeft = conversation ? metaReplyHoursLeft(conversation) : null;
   const closed = conversation?.status === "closed";
+  // คอม: ลากรูป/PDF มาวางในหน้าแชท หรือ Ctrl+V วางรูป → ขึ้นหน้าดูก่อนส่ง (เหมือนกดปุ่มแนบ)
+  const canAttach = canReply && !closed && !sending && !pending.length && !pendingFile;
+  const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes("Files");
+  // ส่งไม่ได้ตอนนี้ (ปิดแชท/กำลังส่ง/มีรูปรอส่ง) ก็ยังกันไม่ให้เบราว์เซอร์เปิดไฟล์ทับหน้าแชท
+  const dropHandlers = {
+    onDragEnter: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepth.current++;
+      setDragOver(true);
+    },
+    onDragOver: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = canAttach ? "copy" : "none";
+    },
+    onDragLeave: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return;
+      dragDepth.current = Math.max(0, dragDepth.current - 1);
+      if (!dragDepth.current) setDragOver(false);
+    },
+    onDrop: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepth.current = 0;
+      setDragOver(false);
+      const files = Array.from(e.dataTransfer.files);
+      if (files.length && canAttach) pickFiles(files);
+    },
+  };
 
   return (
-    <div className="-mx-4 -my-5 flex h-[100dvh] flex-col bg-gray-50 md:-mx-6 md:h-[calc(100dvh-3.5rem)] lg:m-0 lg:h-full">
+    <div
+      {...dropHandlers}
+      className="relative -mx-4 -my-5 flex h-[100dvh] flex-col bg-gray-50 md:-mx-6 md:h-[calc(100dvh-3.5rem)] lg:m-0 lg:h-full"
+    >
+      {dragOver && canAttach && (
+        <div className="pointer-events-none absolute inset-2 z-40 flex flex-col items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-brand-navy bg-white/90 text-brand-navy">
+          <ImageIcon className="h-10 w-10" />
+          <p className="text-base font-semibold">วางรูปหรือไฟล์ PDF ที่นี่</p>
+          <p className="text-xs text-gray-500">ส่งให้ {conversation?.display_name || "ลูกค้า"} — จะให้ดูก่อนส่ง</p>
+        </div>
+      )}
       {/* หัวแชท */}
       <div className="relative flex items-center gap-2 border-b border-gray-100 bg-white px-2 py-2">
         <Link to="/chat" className="flex h-10 w-10 items-center lg:hidden justify-center rounded-full text-gray-700 active:bg-gray-100" aria-label="กลับ">
@@ -641,6 +683,15 @@ export default function ChatThreadPage() {
             onChange={(e) => {
               setText(e.target.value);
               if (canReply) signalTyping(e.target.value);
+            }}
+            onPaste={(e) => {
+              // วางรูปที่คัดลอก/แคปหน้าจอ (Ctrl+V / Cmd+V) — ข้อความธรรมดาวางตามปกติ
+              const files = Array.from(e.clipboardData.files).filter(
+                (f) => f.type.startsWith("image/") || f.type === "application/pdf",
+              );
+              if (!files.length || !canAttach) return;
+              e.preventDefault();
+              pickFiles(files);
             }}
             onKeyDown={(e) => {
               // Enter = ส่ง, Shift+Enter = ขึ้นบรรทัดใหม่ (บนคอม)
