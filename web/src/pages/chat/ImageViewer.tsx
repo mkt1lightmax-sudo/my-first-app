@@ -2,9 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChatMessage } from "../../lib/chat";
 import { mediaUrl } from "./MessageContent";
 import { saveUrl } from "./mediaActions";
+import { useBackToClose } from "../../lib/useBackToClose";
 
 // ดูรูปเต็มจอ: มือถือปัดซ้าย-ขวา / คอมกดลูกศร เพื่อดูรูปอื่นในแชทเดียวกัน — แตะรูป = ขยายแล้วเลื่อนดู
 export default function ImageViewer({ images, startId, onClose }: { images: ChatMessage[]; startId: number; onClose: () => void }) {
+  useBackToClose(onClose);
   const stripRef = useRef<HTMLDivElement>(null);
   const [index, setIndex] = useState(() => Math.max(0, images.findIndex((m) => m.id === startId)));
   const indexRef = useRef(index);
@@ -53,26 +55,30 @@ export default function ImageViewer({ images, startId, onClose }: { images: Chat
 
   if (!current) return null;
   const src = mediaUrl(current);
+  const touch = window.matchMedia("(pointer: coarse)").matches;
   const arrow = "absolute top-1/2 hidden h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-3xl leading-none text-white hover:bg-white/30 md:flex";
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-black/90" role="dialog" aria-label="ดูรูป">
-      <div className="flex flex-shrink-0 items-center justify-between gap-4 p-4 text-sm text-white">
-        <span className="whitespace-nowrap text-white/70">
+    <div className="fixed inset-0 z-50 flex flex-col bg-black" role="dialog" aria-label="ดูรูป">
+      <div className="flex flex-shrink-0 items-center gap-2 p-3 text-sm text-white">
+        <span className="min-w-0 flex-1 whitespace-nowrap text-white/70">
           {index + 1} / {images.length}
         </span>
-        <div className="flex gap-4">
-          <button
-            onClick={() => saveUrl(src, `lightmax-${Date.now()}.jpg`).catch((err) => window.alert(err instanceof Error ? err.message : "บันทึกไม่สำเร็จ"))}
-            className="underline"
-          >
-            ⬇ บันทึก / แชร์
-          </button>
-          <a href={src} target="_blank" rel="noreferrer" className="underline">
+        <button
+          onClick={() => saveUrl(src, `lightmax-${Date.now()}.jpg`).catch((err) => window.alert(err instanceof Error ? err.message : "บันทึกไม่สำเร็จ"))}
+          className="flex h-11 items-center whitespace-nowrap rounded-full bg-white/15 px-4 hover:bg-white/25"
+        >
+          ⬇ บันทึก / แชร์
+        </button>
+        {/* มือถือ/แอปที่ติดตั้งไว้ไม่มีแท็บ — เปิดแท็บใหม่แล้วกลับมาไม่ได้ จึงมีเฉพาะบนคอม */}
+        {!touch && (
+          <a href={src} target="_blank" rel="noreferrer" className="flex h-11 items-center whitespace-nowrap px-2 underline">
             เปิดในแท็บใหม่
           </a>
-          <button onClick={onClose}>ปิด ✕</button>
-        </div>
+        )}
+        <button onClick={onClose} aria-label="ปิด" className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full bg-white text-xl font-semibold text-gray-900">
+          ✕
+        </button>
       </div>
 
       <div className="relative min-h-0 flex-1">

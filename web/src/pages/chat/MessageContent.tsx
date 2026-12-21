@@ -43,14 +43,14 @@ export function isBareMedia(m: ChatMessage) {
   return false;
 }
 
-export default function MessageContent({ m, out, onOpenImage }: { m: ChatMessage; out: boolean; onOpenImage: () => void }) {
+export default function MessageContent({ m, out, onOpenMedia }: { m: ChatMessage; out: boolean; onOpenMedia: () => void }) {
   // สติกเกอร์ร้าน — แสดงขนาดสติกเกอร์ (ข้อความเก่าบางอันบันทึกเป็น "image")
   if (m.meta?.shopStickerId && m.meta?.url) {
     return <img src={m.meta.url} alt="สติกเกอร์" loading="lazy" className="h-36 w-36 object-contain" />;
   }
   switch (m.message_type) {
     case "image":
-      return <ChatImage src={mediaUrl(m)} onOpen={onOpenImage} />;
+      return <ChatImage src={mediaUrl(m)} onOpen={onOpenMedia} />;
 
     case "sticker": {
       const src = lineStickerUrl(m) || m.meta?.url;
@@ -66,16 +66,15 @@ export default function MessageContent({ m, out, onOpenImage }: { m: ChatMessage
 
     case "file":
       return (
-        <a
-          href={mediaUrl(m)}
-          target="_blank"
-          rel="noreferrer"
-          className={`flex items-center gap-2 underline-offset-2 hover:underline ${out ? "text-white" : "text-brand-navy"}`}
+        <button
+          type="button"
+          onClick={onOpenMedia}
+          className={`flex items-center gap-2 text-left underline-offset-2 hover:underline ${out ? "text-white" : "text-brand-navy"}`}
         >
           <span aria-hidden>📄</span>
           <span className="break-all">{m.meta?.fileName || "ไฟล์แนบ"}</span>
           {m.meta?.fileSize ? <span className="opacity-60">({formatSize(m.meta.fileSize)})</span> : null}
-        </a>
+        </button>
       );
 
     case "location":

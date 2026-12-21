@@ -9,6 +9,7 @@ import StickerPicker, { rememberSticker } from "./StickerPicker";
 import ShopStickerPicker, { type ShopSticker } from "./ShopStickerPicker";
 import MessageContent, { isBareMedia, isPhoto, thumbUrl, TYPE_LABELS } from "./MessageContent";
 import ImageViewer from "./ImageViewer";
+import FileViewer from "./FileViewer";
 import { Avatar } from "./ChatListPage";
 import CustomerPanel from "./CustomerPanel";
 import { useAuth } from "../../context/AuthContext";
@@ -41,6 +42,7 @@ export default function ChatThreadPage() {
   }, [messages]);
   const photos = useMemo(() => messages.filter(isPhoto), [messages]);
   const [photoId, setPhotoId] = useState<number | null>(null); // รูปที่เปิดดูเต็มจออยู่
+  const [fileMsg, setFileMsg] = useState<ChatMessage | null>(null); // ไฟล์ที่เปิดดูอยู่
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
   // ข้อความของเราอันล่าสุดที่ลูกค้าอ่านแล้ว → ขึ้น "อ่านแล้ว" ใต้อันนั้นอันเดียว (แบบ LINE)
   const readUpToId = useMemo(() => {
@@ -575,7 +577,7 @@ export default function ChatThreadPage() {
                 customerName={conversation?.display_name || "ลูกค้า"}
                 pageName={conversation?.account_name || "ร้าน"}
                 onLongPress={(rect) => setActionFor({ m, rect })}
-                onOpenImage={() => setPhotoId(m.id)}
+                onOpenMedia={() => (isPhoto(m) ? setPhotoId(m.id) : setFileMsg(m))}
                 onReply={
                   canReply && !closed && canQuote(m, conversation?.channel)
                     ? () => {
@@ -717,6 +719,7 @@ export default function ChatThreadPage() {
       )}
 
       {photoId !== null && <ImageViewer images={photos} startId={photoId} onClose={() => setPhotoId(null)} />}
+      {fileMsg && <FileViewer m={fileMsg} onClose={() => setFileMsg(null)} />}
 
       {deleteOpen && conversation && (
         <DeleteCustomerSheet
@@ -976,7 +979,7 @@ function MessageBubble({
   pageName,
   onReply,
   onLongPress,
-  onOpenImage,
+  onOpenMedia,
 }: {
   m: ChatMessage;
   quoted?: ChatMessage;
@@ -985,7 +988,7 @@ function MessageBubble({
   pageName: string;
   onReply?: () => void;
   onLongPress?: (rect: DOMRect) => void;
-  onOpenImage: () => void;
+  onOpenMedia: () => void;
 }) {
   const time = new Date(m.created_at).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" });
   const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1048,7 +1051,7 @@ function MessageBubble({
       >
         {quote && bare && <QuoteBox quote={quote} quoted={quoted} out={out} onBubble={false} customerName={customerName} pageName={pageName} />}
         {bare ? (
-          <MessageContent m={m} out={out} onOpenImage={onOpenImage} />
+          <MessageContent m={m} out={out} onOpenMedia={onOpenMedia} />
         ) : (
           <div
             className={`whitespace-pre-wrap break-words px-3.5 py-2 text-[17px] leading-relaxed ${
@@ -1056,7 +1059,7 @@ function MessageBubble({
             }`}
           >
             {quote && <QuoteBox quote={quote} quoted={quoted} out={out} onBubble customerName={customerName} pageName={pageName} />}
-            <MessageContent m={m} out={out} onOpenImage={onOpenImage} />
+            <MessageContent m={m} out={out} onOpenMedia={onOpenMedia} />
           </div>
         )}
         {out && m.staff_name && <div className="mt-0.5 text-right text-[12px] text-gray-400">{m.staff_name}</div>}
