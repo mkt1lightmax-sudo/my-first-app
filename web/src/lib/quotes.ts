@@ -110,7 +110,7 @@ export type Totals = {
   vat: number;
   total: number;
   payable: number;
-  installments: { label: string; amount: number; head?: string; sub?: string }[];
+  installments: { label: string; amount: number; head?: string; sub?: string; note?: string }[];
   words: string;
 };
 
@@ -168,8 +168,9 @@ export function computeTotals(q: Pick<QuoteData, "main" | "opts" | "billDisc" | 
         { label: "งวดที่ 2 (30%) เมื่อเข้าติดตั้งระบบ", head: "งวดที่ 2", sub: "เข้าติดตั้ง 30%", amount: first },
         {
           label: `งวดที่ 3 (40%) เมื่อติดตั้งเสร็จ (หักมัดจำค่าสำรวจ ${depText})`,
-          head: "งวดที่ 3",
-          sub: `ติดตั้งเสร็จ 40% (หักมัดจำค่าสำรวจ ${depText})`,
+          head: "งวดที่ 3 *",
+          sub: "ติดตั้งเสร็จ 40%",
+          note: `* งวดที่ 3 หักมัดจำค่าสำรวจ ${depText} บาทแล้ว`,
           amount: r2(last - dep),
         },
       ];

@@ -54,7 +54,8 @@ export const PAPER_CSS = `
 .qp .fv{color:var(--p-muted);font-weight:400}
 .qp .inst .il{font-weight:600;color:var(--p-navy)}
 .qp .inst .id{font-size:10px;color:var(--p-muted)}
-.qp .inst .ia{text-align:right;font-variant-numeric:tabular-nums;margin-top:2px}
+.qp .inst .ia{text-align:right;font-variant-numeric:tabular-nums;margin-top:auto;padding-top:2px}
+.qp .sum>.inote{grid-column:1/-1;font-size:10px;color:var(--p-muted);padding:3px 8px;min-height:0}
 .qp .sum .tot{grid-column:1/-1;justify-content:space-between;gap:10px;background:var(--p-navy);color:#fff;border:0;border-radius:3px;padding:8px;font-weight:600;font-size:12px}
 .qp .sum .tot b{font-size:17px;font-variant-numeric:tabular-nums}
 .qp .sum-l{margin-top:10px}
@@ -142,7 +143,11 @@ export function paperHtml(q: QuoteData & { sig?: Sigs }, docNo: string | null, i
           c.installments
             .map((it) => `<div class="ic"><div class="il">${esc(it.head)}</div><div class="id">${esc(it.sub || "")}</div><div class="ia">${fmt(it.amount)}</div></div>`)
             .join("") +
-          "</div>"
+          "</div>" +
+          c.installments
+            .filter((it) => it.note)
+            .map((it) => `<div class="inote">${esc(it.note)}</div>`)
+            .join("")
         : '<div class="inst">' +
         (
           [
