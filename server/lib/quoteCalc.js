@@ -18,6 +18,7 @@ function lineAmount(l) {
 const PPS_MAX = 75000;
 const PPS_DEPOSIT = 1000;
 const isPpsSmall = (q) => Number(q.systemKw) >= 3 && Number(q.systemKw) < 5;
+// มัดจำค่าสำรวจ (ใบเงินสดที่ไม่ใช่ 3–4.99 kWp): q.surveyDep จ่ายก่อนเข้าสำรวจ แล้วหักออกจากงวดสุดท้าย — เฉพาะใบที่ตั้งไว้
 function ppsInstallments(total) {
   const gov = r2(Math.min(total, PPS_MAX));
   const rest = r2(total - gov - PPS_DEPOSIT);
@@ -52,11 +53,27 @@ function computeTotals(q) {
   if (q.payMode !== "loan" && isPpsSmall(q)) installments = ppsInstallments(total);
   else if (q.payMode !== "loan") {
     const first = Math.round(total * 0.3);
-    installments = [
-      { label: "งวดที่ 1 (30%) เมื่อตกลงใช้บริการ", amount: first },
-      { label: "งวดที่ 2 (30%) เมื่อเข้าติดตั้งระบบ", amount: first },
-      { label: "งวดที่ 3 (40%) เมื่อติดตั้งเสร็จ", amount: r2(total - first * 2) },
-    ];
+    const last = r2(total - first * 2);
+    const dep = Number(q.surveyDep) > 0 ? Number(q.surveyDep) : 0;
+    if (dep && last >= dep) {
+      const depText = dep.toLocaleString("en-US");
+      installments = [
+        { label: "มัดจำค่าสำรวจ ก่อนเข้าสำรวจหน้างาน", head: "มัดจำค่าสำรวจ", sub: "ก่อนเข้าสำรวจ", amount: dep },
+        { label: "งวดที่ 1 (30%) เมื่อตกลงใช้บริการ", head: "งวดที่ 1", sub: "ตกลงใช้บริการ 30%", amount: first },
+        { label: "งวดที่ 2 (30%) เมื่อเข้าติดตั้งระบบ", head: "งวดที่ 2", sub: "เข้าติดตั้ง 30%", amount: first },
+        {
+          label: `งวดที่ 3 (40%) เมื่อติดตั้งเสร็จ (หักมัดจำค่าสำรวจ ${depText})`,
+          head: "งวดที่ 3",
+          sub: `ติดตั้งเสร็จ 40% (หักมัดจำค่าสำรวจ ${depText})`,
+          amount: r2(last - dep),
+        },
+      ];
+    } else
+      installments = [
+        { label: "งวดที่ 1 (30%) เมื่อตกลงใช้บริการ", amount: first },
+        { label: "งวดที่ 2 (30%) เมื่อเข้าติดตั้งระบบ", amount: first },
+        { label: "งวดที่ 3 (40%) เมื่อติดตั้งเสร็จ", amount: last },
+      ];
   }
   return { subMain, subOpt, gross, net, base, vat: vatAmt, total, payable: total, installments, words: bahtText(total) };
 }

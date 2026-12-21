@@ -47,6 +47,7 @@ export type QuoteData = {
   systemKw?: number; // ขนาดระบบของแพ็กเกจหลัก (โครงการโซลาร์ภาคประชาชน 3–4.99 kWp)
   loanBank?: string; // ธนาคารที่ลูกค้ากู้ (baac / ghb / gsb)
   loanBankLabel?: string;
+  surveyDep?: number; // มัดจำค่าสำรวจ — หักออกจากงวดสุดท้าย (เงินสด, ไม่ใช่ 3–4.99 kWp)
   billDisc: number;
   vat: number;
   notes: string[];
@@ -137,7 +138,7 @@ function ppsInstallments(total: number): Totals["installments"] {
   ];
 }
 
-export function computeTotals(q: Pick<QuoteData, "main" | "opts" | "billDisc" | "vat" | "priceMode" | "payMode" | "systemKw">): Totals {
+export function computeTotals(q: Pick<QuoteData, "main" | "opts" | "billDisc" | "vat" | "priceMode" | "payMode" | "systemKw" | "surveyDep">): Totals {
   const subMain = r2(q.main.reduce((s, l) => s + lineAmount(l), 0));
   const subOpt = r2(q.opts.filter((l) => Number(l.inc) === 1).reduce((s, l) => s + lineAmount(l), 0));
   const gross = r2(subMain + subOpt);
@@ -157,11 +158,27 @@ export function computeTotals(q: Pick<QuoteData, "main" | "opts" | "billDisc" | 
   if (q.payMode !== "loan" && isPpsSmall(q)) installments = ppsInstallments(total);
   else if (q.payMode !== "loan") {
     const first = Math.round(total * 0.3);
-    installments = [
-      { label: "งวดที่ 1 (30%) เมื่อตกลงใช้บริการ", amount: first },
-      { label: "งวดที่ 2 (30%) เมื่อเข้าติดตั้งระบบ", amount: first },
-      { label: "งวดที่ 3 (40%) เมื่อติดตั้งเสร็จ", amount: r2(total - first * 2) },
-    ];
+    const last = r2(total - first * 2);
+    const dep = Number(q.surveyDep) > 0 ? Number(q.surveyDep) : 0;
+    if (dep && last >= dep) {
+      const depText = dep.toLocaleString("en-US");
+      installments = [
+        { label: "มัดจำค่าสำรวจ ก่อนเข้าสำรวจหน้างาน", head: "มัดจำค่าสำรวจ", sub: "ก่อนเข้าสำรวจ", amount: dep },
+        { label: "งวดที่ 1 (30%) เมื่อตกลงใช้บริการ", head: "งวดที่ 1", sub: "ตกลงใช้บริการ 30%", amount: first },
+        { label: "งวดที่ 2 (30%) เมื่อเข้าติดตั้งระบบ", head: "งวดที่ 2", sub: "เข้าติดตั้ง 30%", amount: first },
+        {
+          label: `งวดที่ 3 (40%) เมื่อติดตั้งเสร็จ (หักมัดจำค่าสำรวจ ${depText})`,
+          head: "งวดที่ 3",
+          sub: `ติดตั้งเสร็จ 40% (หักมัดจำค่าสำรวจ ${depText})`,
+          amount: r2(last - dep),
+        },
+      ];
+    } else
+      installments = [
+        { label: "งวดที่ 1 (30%) เมื่อตกลงใช้บริการ", amount: first },
+        { label: "งวดที่ 2 (30%) เมื่อเข้าติดตั้งระบบ", amount: first },
+        { label: "งวดที่ 3 (40%) เมื่อติดตั้งเสร็จ", amount: last },
+      ];
   }
   return { subMain, subOpt, gross, net, base, vat, total, payable: total, installments, words: bahtText(total) };
 }

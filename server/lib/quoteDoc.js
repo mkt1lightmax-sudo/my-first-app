@@ -234,6 +234,8 @@ function buildQuote(input, settings, opts = {}) {
     payMode,
     loanText: payMode === "loan" ? str(q.loanText, 300) : "",
     ...(loanBank ? { loanBank, loanBankLabel: lb.label } : {}),
+    // มัดจำค่าสำรวจ — ตอนนี้เปิดเฉพาะใบที่ตั้งไว้แล้ว (คงค่าเดิมของใบ)
+    ...(Number(keep?.surveyDep) > 0 ? { surveyDep: Number(keep.surveyDep) } : {}),
     billDisc,
     vat,
     notes,
@@ -270,6 +272,7 @@ function sigHash(q) {
     q.priceMode || "ex",
     q.payMode || "cash",
     ...(q.loanBank ? [q.loanBank] : []),
+    ...(Number(q.surveyDep) > 0 ? ["surveyDep", Number(q.surveyDep)] : []),
     (q.notes || []).slice(),
   ];
   return crypto.createHash("sha256").update(JSON.stringify(payload)).digest("hex").slice(0, 32);

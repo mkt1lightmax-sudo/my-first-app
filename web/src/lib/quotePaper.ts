@@ -134,7 +134,7 @@ export function paperHtml(q: QuoteData & { sig?: Sigs }, docNo: string | null, i
     (loan
       ? `<div class="full">${esc(q.loanText || "ชำระโดยสินเชื่อธนาคาร ตามเงื่อนไขของธนาคารผู้อนุมัติ")}</div>`
       : c.installments[0]?.head
-        ? '<div class="inst">' +
+        ? `<div class="inst" style="grid-template-columns:repeat(${c.installments.length},minmax(0,1fr))">` +
           c.installments
             .map((it) => `<div class="ic"><div class="il">${esc(it.head)}</div><div class="id">${esc(it.sub || "")}</div><div class="ia">${fmt(it.amount)}</div></div>`)
             .join("") +
