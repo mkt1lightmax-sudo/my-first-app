@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import type { ChatMessage } from "../../lib/chat";
 import { useBackToClose } from "../../lib/useBackToClose";
 import { mediaUrl, saveMedia } from "./mediaActions";
+import PdfPages from "./PdfPages";
 
-// เปิดไฟล์ในแชทโดยไม่ออกจากแอป — PDF แสดงในหน้านี้ (ยกเว้น Android ที่แสดง PDF ในหน้าเว็บไม่ได้)
-// ไฟล์อื่น / Android = ปุ่มเปิดด้วยแอปของเครื่อง (เมนูแชร์ หรือดาวน์โหลด) แล้วกดย้อนกลับมาที่แชทได้
+// เปิดไฟล์ในแชทโดยไม่ออกจากแอป — PDF แสดงในหน้านี้ทันที (คอมใช้ตัวอ่าน PDF ของเบราว์เซอร์ / มือถือวาดเองทุกหน้า)
+// ไฟล์อื่น หรือ PDF ที่เปิดไม่ได้ = ปุ่มเปิดด้วยแอปของเครื่อง (เมนูแชร์ หรือดาวน์โหลด) แล้วกดย้อนกลับมาที่แชทได้
 export default function FileViewer({ m, onClose }: { m: ChatMessage; onClose: () => void }) {
   useBackToClose(onClose);
   const [busy, setBusy] = useState(false);
@@ -12,8 +13,8 @@ export default function FileViewer({ m, onClose }: { m: ChatMessage; onClose: ()
   const url = mediaUrl(m);
   const name = m.meta?.fileName || "ไฟล์แนบ";
   const isPdf = /\.pdf$/i.test(name);
-  const inline = isPdf && !/Android/i.test(navigator.userAgent);
   const touch = window.matchMedia("(pointer: coarse)").matches;
+  const [pdfFailed, setPdfFailed] = useState(false);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -47,14 +48,17 @@ export default function FileViewer({ m, onClose }: { m: ChatMessage; onClose: ()
         </button>
       </div>
       {note && <p className="flex-shrink-0 px-4 pb-2 text-center text-xs text-white/70">{note}</p>}
-      {inline ? (
+      {isPdf && !touch ? (
         <iframe src={url} title={name} className="min-h-0 w-full flex-1 bg-white" />
+      ) : isPdf && !pdfFailed ? (
+        <PdfPages url={url} onFail={() => setPdfFailed(true)} />
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center gap-4 px-8 text-center text-white">
           <span className="text-6xl" aria-hidden>
             📄
           </span>
           <p className="break-all font-medium">{name}</p>
+          {pdfFailed && <p className="text-sm text-white/70">เปิดไฟล์ในแอปไม่ได้ (ไฟล์อาจหมดอายุแล้ว)</p>}
           <button onClick={save} disabled={busy} className="rounded-full bg-white px-6 py-3 font-semibold text-gray-900 disabled:opacity-50">
             {busy ? "กำลังโหลด…" : "เปิดด้วยแอปในเครื่อง"}
           </button>
