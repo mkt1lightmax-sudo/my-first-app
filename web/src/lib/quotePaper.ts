@@ -7,6 +7,7 @@ export type QuoteSig = { img: string; by: string; at: string };
 type Sigs = { issuer?: QuoteSig; approver?: QuoteSig };
 
 export const PAPER_CSS = `
+.qp,.qp *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .qp{--p-ink:#141B2D;--p-muted:#5B6579;--p-navy:#1B2A4A;--p-orange:#F7941D;--p-tint:#EEF1F7;--p-sect:#EDEFF3;--p-line:#D5DAE4;
   width:794px;background:#fff;color:var(--p-ink);font-family:"Noto Sans Thai",system-ui,sans-serif;font-size:11.5px;line-height:1.4;padding:32px 28px 28px;color-scheme:light;text-align:left}
 .qp *{box-sizing:border-box}
