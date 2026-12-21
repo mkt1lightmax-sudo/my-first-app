@@ -30,11 +30,12 @@ function formatTaxId(raw) {
   return `${d[0]}-${d.slice(1, 5)}-${d.slice(5, 10)}-${d.slice(10, 12)}-${d[12]}`;
 }
 
-function cleanCustomer(c = {}) {
+function cleanCustomer(c = {}, partial = false) {
   const name = str(c.name, 200);
   if (!name) throw new QuoteError("กรุณาใส่ชื่อลูกค้า");
-  const phone = formatThaiPhone(c.phone);
-  if (!phone) throw new QuoteError("เบอร์โทรไม่ถูกต้อง (เบอร์ไทย 9-10 หลัก ขึ้นต้นด้วย 0)");
+  const phone = formatThaiPhone(c.phone) || "";
+  // ร่างที่ยังไม่ครบ: ยังไม่มีเบอร์ได้ แต่ถ้าใส่มาแล้วต้องถูกต้อง
+  if (!phone && !(partial && !str(c.phone, 40))) throw new QuoteError("เบอร์โทรไม่ถูกต้อง (เบอร์ไทย 9-10 หลัก ขึ้นต้นด้วย 0)");
   const email = str(c.email, 120);
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new QuoteError("อีเมลไม่ถูกต้อง");
   let taxId = str(c.taxId, 30);
@@ -97,6 +98,7 @@ function freeLine(l) {
  * opts.full = แก้ราคา/ส่วนลด/รายการเองได้ (เจ้าของ แอดมิน ผู้ช่วย)
  * opts.branchCode = สาขาที่บังคับ (เซล = สาขาตัวเอง)
  * opts.keep = ใบเดิม (ตอนแก้ไข) — เก็บสำเนาบริษัท/ธนาคาร/ลายเซ็นเดิมไว้
+ * opts.partial = ร่างที่ยังไม่ครบ — ยังไม่มีเบอร์โทร / ยังไม่เลือกแพ็กเกจได้
  */
 function buildQuote(input, settings, opts = {}) {
   if (!settings) throw new QuoteError("ยังไม่ได้ตั้งค่าใบเสนอราคา — ติดต่อเจ้าของ");
@@ -108,7 +110,8 @@ function buildQuote(input, settings, opts = {}) {
   const branch = settings.branches.find((b) => b.code === branchCode);
   if (!branch) throw new QuoteError(opts.branchCode ? "สาขาของคุณไม่มีในการตั้งค่า — ติดต่อเจ้าของ" : "กรุณาเลือกสาขา");
 
-  const customer = cleanCustomer(q.customer);
+  const partial = Boolean(opts.partial);
+  const customer = cleanCustomer(q.customer, partial);
   const pkgById = new Map(settings.packages.map((p) => [p.id, p]));
   const catById = new Map(settings.catalog.map((c) => [c.id, c]));
 
@@ -194,7 +197,7 @@ function buildQuote(input, settings, opts = {}) {
       if (Number.isFinite(Number(keep.validDays))) validDays = Number(keep.validDays);
     }
   }
-  if (!main.length) throw new QuoteError("กรุณาเลือกแพ็กเกจอย่างน้อย 1 รายการ");
+  if (!main.length && !partial) throw new QuoteError("กรุณาเลือกแพ็กเกจอย่างน้อย 1 รายการ");
 
   // ขนาดระบบของแพ็กเกจหลัก — ใช้กับเงื่อนไขโครงการโซลาร์ภาคประชาชน (เก็บไว้ในใบ ไม่ตามการตั้งค่าที่แก้ทีหลัง)
   const mainPkgLine = main.find((l) => l.pkgId);

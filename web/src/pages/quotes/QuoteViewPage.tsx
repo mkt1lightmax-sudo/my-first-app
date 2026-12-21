@@ -72,9 +72,10 @@ export default function QuoteViewPage() {
     );
   if (!row || !row.data) return <p className="text-sm text-gray-400">กำลังโหลด...</p>;
   const q = row.data;
+  const draft = !row.docNo; // ร่างที่ข้อมูลยังไม่ครบ
   const fileName = `${row.docNo} ${q.customer.name}`.replace(/[\\/:*?"<>|]+/g, " ").trim() + ".pdf";
-  const canIssuer = row.canEdit;
-  const canApprover = isOwner(staff);
+  const canIssuer = row.canEdit && !draft;
+  const canApprover = isOwner(staff) && !draft;
 
   async function setStatus(status: QuoteStatus, extra: Record<string, unknown> = {}) {
     setBusy(true);
@@ -122,7 +123,7 @@ export default function QuoteViewPage() {
     setMsg("");
     setPdfReady(null);
     try {
-      const blob = await makePdf(html, row!.docNo);
+      const blob = await makePdf(html, row!.docNo!);
       if (isIOS()) setPdfReady(blob);
       else saveBlob(blob, fileName);
     } catch (e) {
@@ -139,7 +140,7 @@ export default function QuoteViewPage() {
   }
 
   async function remove() {
-    if (!confirm(`ลบใบเสนอราคา ${row!.docNo}? ลบแล้วกู้คืนไม่ได้`)) return;
+    if (!confirm(`ลบใบเสนอราคา ${row!.docNo ?? "ร่างนี้"}? ลบแล้วกู้คืนไม่ได้`)) return;
     try {
       await api.delete(`/quotes/${id}`);
       navigate(row!.surveyId ? `/surveys/${row!.surveyId}` : "/", { replace: true });
@@ -167,14 +168,25 @@ export default function QuoteViewPage() {
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <div className="text-xs text-gray-500">ใบเสนอราคา · {q.customer.name}</div>
-            <h1 className="text-lg font-bold text-brand-navy">{row.docNo}</h1>
+            <h1 className="text-lg font-bold text-brand-navy">{row.docNo ?? "ร่าง · ยังไม่มีเลขที่ใบ"}</h1>
             <div className="text-xs text-gray-500">
               {thaiDate(q.issueDate)} · ยอด ฿{baht(row.total)}
             </div>
           </div>
           <span className={`rounded-full px-3 py-1 text-xs font-semibold ${QUOTE_STATUS_STYLES[row.status]}`}>{QUOTE_STATUS_LABELS[row.status]}</span>
         </div>
-        {row.canEdit && (
+        {draft && (
+          <div className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+            ยังขาด: <b>{(row.missing ?? []).join(", ") || "ข้อมูลบางส่วน"}</b>
+            <p className="mt-0.5 text-xs text-amber-800">กรอกให้ครบแล้วกดบันทึก — ระบบจะออกเลขที่ใบ แล้วดาวน์โหลด PDF / ลงนาม / เปลี่ยนสถานะได้</p>
+            {row.canEdit && (
+              <Link to={`/quotes/${row.id}/edit`} className="mt-2 inline-block rounded-lg bg-brand-navy px-4 py-2 text-sm font-semibold text-white">
+                กรอกข้อมูลให้ครบ
+              </Link>
+            )}
+          </div>
+        )}
+        {row.canEdit && !draft && (
           <div className="mt-3 flex flex-wrap gap-2">
             {QUOTE_STATUSES.map((s) => (
               <button
@@ -191,7 +203,7 @@ export default function QuoteViewPage() {
           </div>
         )}
         <div className="mt-3 flex flex-wrap gap-2">
-          {pdfReady ? (
+          {draft ? null : pdfReady ? (
             <button
               onClick={async () => {
                 const r = await sharePdf(pdfReady, fileName);
@@ -206,10 +218,10 @@ export default function QuoteViewPage() {
               {pdfBusy ? "กำลังสร้าง PDF..." : "ดาวน์โหลด PDF"}
             </button>
           )}
-          <button onClick={() => !printPaper(html, row.docNo) && setMsg("เบราว์เซอร์บล็อกหน้าต่างพิมพ์ — อนุญาตป๊อปอัปแล้วลองใหม่")} disabled={!html} className={btn}>
+          {!draft && <button onClick={() => !printPaper(html, row.docNo!) && setMsg("เบราว์เซอร์บล็อกหน้าต่างพิมพ์ — อนุญาตป๊อปอัปแล้วลองใหม่")} disabled={!html} className={btn}>
             พิมพ์
-          </button>
-          {row.canEdit && (
+          </button>}
+          {row.canEdit && !draft && (
             <Link to={`/quotes/${row.id}/edit`} className={btn}>
               แก้ไข
             </Link>
@@ -255,7 +267,7 @@ export default function QuoteViewPage() {
       </div>
 
       {/* เงินมัดจำ */}
-      {(row.canEdit || row.depositAmount != null) && (
+      {!draft && (row.canEdit || row.depositAmount != null) && (
         <div className={card}>
           <h2 className="mb-2 font-semibold text-gray-800">เงินมัดจำ</h2>
           {row.canEdit ? (

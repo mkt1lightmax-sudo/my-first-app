@@ -14,7 +14,7 @@ export default function QuoteListPage() {
   const { staff } = useAuth();
   const [rows, setRows] = useState<QuoteRow[] | null>(null);
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState<QuoteStatus | "all">("all");
+  const [status, setStatus] = useState<QuoteStatus | "all" | "incomplete">("all");
   const canCreate = can(staff, "quotes.create");
 
   useEffect(() => {
@@ -30,9 +30,9 @@ export default function QuoteListPage() {
     const digits = s.replace(/\D/g, "");
     return rows.filter(
       (r) =>
-        (status === "all" || r.status === status) &&
+        (status === "all" || (status === "incomplete" ? !r.docNo : r.status === status)) &&
         (!s ||
-          r.docNo.toLowerCase().includes(s) ||
+          (r.docNo ?? "").toLowerCase().includes(s) ||
           r.customerName.toLowerCase().includes(s) ||
           (r.project || "").toLowerCase().includes(s) ||
           (r.regNo || "").toLowerCase().includes(s) ||
@@ -57,7 +57,7 @@ export default function QuoteListPage() {
       return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
     };
     const lines = list.map((r) =>
-      [r.docNo, r.issueDate, r.branchCode, r.customerName, r.phone, r.project, r.sales, r.total.toFixed(2), QUOTE_STATUS_LABELS[r.status], r.depositAmount ?? "", r.depositDate ?? "", r.createdByName ?? ""]
+      [r.docNo ?? "ร่าง (ข้อมูลไม่ครบ)", r.issueDate, r.branchCode, r.customerName, r.phone, r.project, r.sales, r.total.toFixed(2), QUOTE_STATUS_LABELS[r.status], r.depositAmount ?? "", r.depositDate ?? "", r.createdByName ?? ""]
         .map(cell)
         .join(",")
     );
@@ -126,6 +126,14 @@ export default function QuoteListPage() {
             {rows && s !== "all" ? ` ${rows.filter((r) => r.status === s).length}` : ""}
           </button>
         ))}
+        {rows?.some((r) => !r.docNo) && (
+          <button
+            onClick={() => setStatus("incomplete")}
+            className={`rounded-full border px-3 py-1 text-xs ${status === "incomplete" ? "border-gray-700 bg-gray-700 text-white" : "border-gray-300 bg-gray-100 text-gray-700"}`}
+          >
+            ร่าง · ข้อมูลไม่ครบ {rows.filter((r) => !r.docNo).length}
+          </button>
+        )}
       </div>
 
       <div className="overflow-hidden rounded-2xl bg-white shadow-sm">
@@ -150,7 +158,7 @@ export default function QuoteListPage() {
                 <div className="min-w-0">
                   <div className="truncate text-sm font-medium text-gray-900">{r.customerName}</div>
                   <div className="truncate text-[11px] text-gray-500">
-                    {r.docNo} · {thaiDate(r.issueDate)}
+                    {r.docNo ?? <span className="font-medium text-gray-700">ร่าง · ยังไม่มี{(r.missing ?? []).join(", ")}</span>} · {thaiDate(r.issueDate)}
                     {r.createdByName ? ` · ${r.createdByName}` : ""}
                   </div>
                 </div>

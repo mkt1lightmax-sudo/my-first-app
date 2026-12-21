@@ -5,7 +5,7 @@ const { query } = require("../db/pool");
 const { requireAuth } = require("../middleware/auth");
 const { can, requireOwner } = require("../lib/permissions");
 const quoteSettings = require("../lib/quoteSettings");
-const { buildQuote, QuoteError, sigHash, bangkokToday } = require("../lib/quoteDoc");
+const { buildQuote, QuoteError, sigHash, bangkokToday, addDays } = require("../lib/quoteDoc");
 const { nextCustomerCode } = require("../lib/customerCode");
 
 const router = express.Router();
@@ -139,10 +139,21 @@ async function createCustomerFromQuote(customer, staff, docNo) {
   }
 }
 
+// ร่างที่ยังไม่ครบ: บอกว่าขาดอะไร (ยังไม่มีเลขที่ใบ ยังไม่สร้างลูกค้า ดาวน์โหลด PDF / ลงนาม / เปลี่ยนสถานะไม่ได้)
+function missingOf(doc, surveyId) {
+  return [
+    !doc.customer.phone && "เบอร์โทร",
+    !surveyId && !doc.customer.address && "ที่อยู่",
+    !doc.main.length && "แพ็กเกจ",
+  ].filter(Boolean);
+}
+const INCOMPLETE = { ok: false, error: "ใบนี้ยังเป็นร่างที่ข้อมูลไม่ครบ — แก้ไขให้ครบก่อน" };
+
 function toJson(row, staff) {
   return {
     id: row.id,
     docNo: row.doc_no,
+    missing: row.missing ?? row.data?.missing ?? [],
     status: row.status,
     surveyId: row.survey_id,
     branchCode: row.branch_code,
@@ -188,7 +199,7 @@ router.get("/", requireAuth, async (req, res) => {
   const r = await query(
     `SELECT q.id, q.doc_no, q.status, q.survey_id, q.branch_code, q.issue_date::text AS issue_date, q.customer_name, q.total, q.payable,
             q.deposit_amount, q.deposit_date::text AS deposit_date, q.created_by, q.created_at, q.updated_at, cb.name AS created_by_name, NULL AS updated_by_name,
-            q.data->'customer'->>'project' AS project, q.data->'customer'->>'phone' AS phone, q.data->'customer'->>'sales' AS sales, q.data->'customer'->>'regNo' AS reg_no
+            q.data->'customer'->>'project' AS project, q.data->'customer'->>'phone' AS phone, q.data->'customer'->>'sales' AS sales, q.data->'customer'->>'regNo' AS reg_no, q.data->'missing' AS missing
      FROM quotes q LEFT JOIN staff cb ON cb.id = q.created_by
      WHERE ${where.join(" AND ")} ORDER BY q.issue_date DESC, q.id DESC LIMIT 500`,
     params
@@ -301,10 +312,21 @@ router.post("/", requireAuth, async (req, res) => {
     }
     const { settings } = await quoteSettings.load();
     const branchCode = await branchRule(req.staff);
-    const doc = buildQuote(req.body?.quote, settings, { full: can(req.staff, "quotes.editPrice"), branchCode });
-    if (!surveyId) {
-      surveyId = await findCustomerByPhone(doc.customer.phone);
-      if (!surveyId && !doc.customer.address) throw new QuoteError("ลูกค้าใหม่ — กรุณาใส่ที่อยู่ (ใช้สร้างข้อมูลลูกค้า)");
+    const partial = req.body?.allowIncomplete === true;
+    const doc = buildQuote(req.body?.quote, settings, { full: can(req.staff, "quotes.editPrice"), branchCode, partial });
+    if (!surveyId) surveyId = await findCustomerByPhone(doc.customer.phone);
+    const missing = missingOf(doc, surveyId);
+    if (missing.length) {
+      if (!partial) throw new QuoteError(missing.includes("ที่อยู่") ? "ลูกค้าใหม่ — กรุณาใส่ที่อยู่ (ใช้สร้างข้อมูลลูกค้า)" : `ยังขาด: ${missing.join(", ")}`);
+      // ร่างที่ยังไม่ครบ: เก็บไว้ก่อน ยังไม่ออกเลขที่ใบ ยังไม่สร้าง/อัปเดตลูกค้า
+      doc.missing = missing;
+      const r = await query(
+        `INSERT INTO quotes (doc_no, branch_code, issue_date, survey_id, customer_name, total, payable, data, created_by, updated_by)
+         VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING id`,
+        [doc.branch.code, doc.issueDate, surveyId, doc.customer.name, doc.totals.total, doc.totals.payable, JSON.stringify(doc), req.staff.id]
+      );
+      const row = (await query(`${SELECT} WHERE q.id = $1`, [r.rows[0].id])).rows[0];
+      return res.status(201).json({ ok: true, quote: toJson(row, req.staff) });
     }
     const docNo = await nextDocNo(doc.branch.code, doc.issueDate);
     const r = await query(
@@ -333,7 +355,33 @@ router.put("/:id", requireAuth, async (req, res) => {
   try {
     const { settings } = await quoteSettings.load();
     const branchCode = await branchRule(req.staff);
-    const doc = buildQuote(req.body?.quote, settings, { full: can(req.staff, "quotes.editPrice"), branchCode, keep: old.data });
+    const wasIncomplete = !old.doc_no;
+    const partial = wasIncomplete && req.body?.allowIncomplete === true;
+    const doc = buildQuote(req.body?.quote, settings, { full: can(req.staff, "quotes.editPrice"), branchCode, keep: old.data, partial });
+    if (wasIncomplete) {
+      let surveyId = old.survey_id || (await findCustomerByPhone(doc.customer.phone));
+      const missing = missingOf(doc, surveyId);
+      if (missing.length && !partial) throw new QuoteError(`ยังขาด: ${missing.join(", ")}`);
+      let docNo = null;
+      if (missing.length) doc.missing = missing;
+      else {
+        // ครบแล้ว → ออกเลขที่ใบ (วันที่ออกเป็นวันนี้ ถ้ายังเป็นวันที่ตอนเริ่มร่าง) + ผูก/สร้างลูกค้า
+        if (doc.issueDate === old.data?.issueDate && doc.issueDate < bangkokToday()) {
+          doc.issueDate = bangkokToday();
+          doc.validUntil = addDays(doc.issueDate, doc.validDays);
+        }
+        docNo = await nextDocNo(doc.branch.code, doc.issueDate);
+        if (!surveyId) surveyId = await createCustomerFromQuote(doc.customer, req.staff, docNo);
+        await markCustomerQuoted(surveyId, req.staff.id);
+      }
+      await query(
+        `UPDATE quotes SET doc_no = $2, branch_code = $3, issue_date = $4, survey_id = $5, customer_name = $6, total = $7, payable = $8, data = $9,
+                updated_by = $10, updated_at = now() WHERE id = $1 AND doc_no IS NULL`,
+        [old.id, docNo, doc.branch.code, doc.issueDate, surveyId, doc.customer.name, doc.totals.total, doc.totals.payable, JSON.stringify(doc), req.staff.id]
+      );
+      const row = (await query(`${SELECT} WHERE q.id = $1`, [old.id])).rows[0];
+      return res.json({ ok: true, quote: toJson(row, req.staff) });
+    }
     await query(
       `UPDATE quotes SET branch_code = $2, issue_date = $3, customer_name = $4, total = $5, payable = $6, data = $7,
               updated_by = $8, updated_at = now() WHERE id = $1`,
@@ -352,6 +400,7 @@ router.put("/:id/status", requireAuth, async (req, res) => {
   const old = (await query("SELECT *, deposit_date::text AS deposit_date FROM quotes WHERE id = $1", [Number(req.params.id) || 0])).rows[0];
   if (!old) return res.status(404).json({ ok: false, error: "ไม่พบใบเสนอราคา" });
   if (!canEditQuote(req.staff, old)) return res.status(403).json(NO_RIGHT);
+  if (!old.doc_no) return res.status(400).json(INCOMPLETE);
   const status = String(req.body?.status || "");
   if (!STATUSES.includes(status)) return res.status(400).json({ ok: false, error: "สถานะไม่ถูกต้อง" });
   let amount = old.deposit_amount;
@@ -378,6 +427,7 @@ router.put("/:id/status", requireAuth, async (req, res) => {
 router.post("/:id/sign", requireAuth, async (req, res) => {
   const old = (await query("SELECT * FROM quotes WHERE id = $1", [Number(req.params.id) || 0])).rows[0];
   if (!old) return res.status(404).json({ ok: false, error: "ไม่พบใบเสนอราคา" });
+  if (!old.doc_no) return res.status(400).json(INCOMPLETE);
   const role = req.body?.role;
   const action = req.body?.action === "clear" ? "clear" : "sign";
   if (!["issuer", "approver"].includes(role)) return res.status(400).json({ ok: false, error: "ข้อมูลไม่ถูกต้อง" });

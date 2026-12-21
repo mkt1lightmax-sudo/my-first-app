@@ -76,7 +76,8 @@ export const QUOTE_STATUS_STYLES: Record<QuoteStatus, string> = {
 
 export type QuoteRow = {
   id: number;
-  docNo: string;
+  docNo: string | null; // null = ร่างที่ข้อมูลยังไม่ครบ (ยังไม่ออกเลข)
+  missing?: string[]; // ร่างที่ยังไม่ครบ: ขาดอะไรบ้าง เช่น ["เบอร์โทร"]
   status: QuoteStatus;
   surveyId: number | null;
   branchCode: string;

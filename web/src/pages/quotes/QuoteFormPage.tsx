@@ -90,7 +90,17 @@ export default function QuoteFormPage() {
   // ใบใหม่ที่ยังไม่ได้เลือกลูกค้า: เช็กเบอร์ว่ามีลูกค้าในระบบแล้วไหม (กันลูกค้าซ้ำ)
   const [match, setMatch] = useState<Match | null>(null);
   const [linkedByMatch, setLinkedByMatch] = useState(false);
-  const isNewCustomer = !id && !surveyId;
+  const [incomplete, setIncomplete] = useState(false); // แก้ร่างที่ยังไม่ครบ (ยังไม่มีเลขที่ใบ)
+  const isNewCustomer = (!id || incomplete) && !surveyId;
+  // ช่องที่ยังขาด — ขึ้นกรอบแดง + บอกครบทุกช่องในครั้งเดียว
+  const [missing, setMissing] = useState<{ fields: string[]; problems: string[] } | null>(null);
+  // กล่อง "ยังขาด" อัปเดตตามที่กรอก — กรอกครบแล้วหายเอง
+  const checkRef = useRef<() => { fields: string[]; problems: string[] }>(() => ({ fields: [], problems: [] }));
+  useEffect(() => {
+    if (!missing) return;
+    const now = checkRef.current();
+    setMissing(now.fields.length || now.problems.length ? now : null);
+  }, [q, match, surveyId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     (async () => {
@@ -112,6 +122,7 @@ export default function QuoteFormPage() {
           data = { ...data, ...d, customer: { ...data.customer, ...d.customer } };
           if (id) {
             setDocNo(r.quote.docNo);
+            setIncomplete(!r.quote.docNo);
           } else {
             // คัดลอก: วันที่ใหม่ เงื่อนไขปัจจุบัน
             data.issueDate = bangkokToday();
@@ -277,18 +288,39 @@ export default function QuoteFormPage() {
     });
   }
 
-  async function save() {
+  // ตรวจทุกช่องพร้อมกัน: fields = ขาด (บันทึกเป็นร่างได้ ยกเว้นชื่อ), problems = กรอกผิด (ต้องแก้ก่อน)
+  function check() {
+    const cu = q!.customer;
+    const fields: string[] = [];
+    const problems: string[] = [];
+    if (!cu.name.trim()) fields.push("ชื่อลูกค้า");
+    if (!cu.phone.trim()) fields.push("เบอร์โทร");
+    else if (!formatThaiPhone(cu.phone)) problems.push("เบอร์โทรไม่ถูกต้อง (เบอร์ไทย 9-10 หลัก ขึ้นต้นด้วย 0)");
+    if (isNewCustomer && !match && !cu.address.trim()) fields.push("ที่อยู่");
+    if (!q!.main.length) fields.push("แพ็กเกจ");
+    if (cu.taxId && !formatTaxId(cu.taxId)) problems.push("เลขผู้เสียภาษีต้องมี 13 หลัก");
+    if (totals && totals.net < 0) problems.push("ส่วนลดเกินยอดรวม — ยอดติดลบไม่ได้");
+    return { fields, problems };
+  }
+  checkRef.current = check;
+
+  async function save(asDraft = false) {
     if (!q) return;
-    if (!q.customer.name.trim()) return setError("กรุณาใส่ชื่อลูกค้า");
-    if (!formatThaiPhone(q.customer.phone)) return setError("เบอร์โทรไม่ถูกต้อง (เบอร์ไทย 9-10 หลัก ขึ้นต้นด้วย 0)");
-    if (q.customer.taxId && !formatTaxId(q.customer.taxId)) return setError("เลขผู้เสียภาษีต้องมี 13 หลัก");
-    if (isNewCustomer && !match && !q.customer.address.trim()) return setError("ลูกค้าใหม่ — กรุณาใส่ที่อยู่ (ใช้สร้างข้อมูลลูกค้า)");
-    if (!q.main.length) return setError("กรุณาเลือกแพ็กเกจ");
-    if (totals && totals.net < 0) return setError("ส่วนลดเกินยอดรวม — ยอดติดลบไม่ได้");
+    const found = check();
+    // ร่างได้เมื่อมีชื่อลูกค้า และไม่มีช่องที่กรอกผิด (เฉพาะใบใหม่ / ร่างที่ยังไม่มีเลขที่ใบ)
+    const draftOk = (!id || incomplete) && !found.fields.includes("ชื่อลูกค้า") && !found.problems.length;
+    if ((found.fields.length || found.problems.length) && !(asDraft && draftOk)) {
+      setMissing(found);
+      setError("");
+      const first = found.problems.length ? null : FIELD_IDS[found.fields[0]];
+      document.getElementById(first ?? (found.problems[0]?.startsWith("เบอร์") ? "qf-phone" : "qf-save"))?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    setMissing(null);
     setSaving(true);
     setError("");
     try {
-      const body = { surveyId, quote: { ...q, notes: notesText.split("\n") } };
+      const body = { surveyId, quote: { ...q, notes: notesText.split("\n") }, allowIncomplete: asDraft };
       const r = id ? await api.put<{ quote: QuoteRow }>(`/quotes/${id}`, body) : await api.post<{ quote: QuoteRow }>("/quotes", body);
       setDirty(false);
       navigate(`/quotes/${r.quote.id}`, { replace: true });
@@ -299,6 +331,13 @@ export default function QuoteFormPage() {
     }
   }
 
+  // กลับ: ยังไม่ได้บันทึก → ถามก่อน (ข้อมูลที่กรอกจะหาย)
+  function goBack() {
+    if (dirty && !window.confirm("ยังไม่ได้บันทึก — ออกจากหน้านี้เลยไหม?\nข้อมูลที่กรอกไว้จะหาย (ถ้ายังไม่ครบ กด \"บันทึกเป็นร่าง\" ไว้ก่อนได้)")) return;
+    navigate(-1);
+  }
+  const bad = (field: string) => (missing?.fields.includes(field) ? " !border-red-400 ring-2 ring-red-200" : "");
+
   const c = q.customer;
   const phoneBad = c.phone.trim() !== "" && !formatThaiPhone(c.phone);
   const taxBad = c.taxId.trim() !== "" && !formatTaxId(c.taxId);
@@ -306,7 +345,7 @@ export default function QuoteFormPage() {
   return (
     <div className="space-y-4 pb-40">
       <div className="flex items-center justify-between">
-        <button onClick={() => navigate(-1)} className="text-sm text-brand-navy hover:underline">
+        <button onClick={goBack} className="text-sm text-brand-navy hover:underline">
           ← กลับ
         </button>
         {surveyId && (
@@ -317,7 +356,7 @@ export default function QuoteFormPage() {
       </div>
       <div>
         <h1 className="text-xl font-bold text-brand-navy">{id ? "แก้ใบเสนอราคา" : "สร้างใบเสนอราคา"}</h1>
-        <p className="text-xs text-gray-500">{docNo ? `เลขที่ ${docNo}` : "เลขที่ใบจะออกให้อัตโนมัติเมื่อบันทึก"}</p>
+        <p className="text-xs text-gray-500">{docNo ? `เลขที่ ${docNo}` : incomplete ? "ร่าง · ยังไม่มีเลขที่ใบ — ออกเลขให้เมื่อกรอกครบ" : "เลขที่ใบจะออกให้อัตโนมัติเมื่อบันทึก"}</p>
       </div>
       {id && (q.sig?.issuer || q.sig?.approver) && (
         <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">
@@ -331,12 +370,13 @@ export default function QuoteFormPage() {
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="block text-sm">
             <span className="mb-1 block text-gray-600">ชื่อลูกค้า *</span>
-            <input className={input} value={c.name} maxLength={200} onChange={(e) => update((d) => void (d.customer.name = e.target.value))} />
+            <input id="qf-name" className={input + bad("ชื่อลูกค้า")} value={c.name} maxLength={200} onChange={(e) => update((d) => void (d.customer.name = e.target.value))} />
           </label>
           <label className="block text-sm">
             <span className="mb-1 block text-gray-600">เบอร์โทร *</span>
             <input
-              className={input}
+              id="qf-phone"
+              className={input + bad("เบอร์โทร")}
               value={c.phone}
               inputMode="tel"
               maxLength={20}
@@ -364,7 +404,7 @@ export default function QuoteFormPage() {
           )}
           <label className="block text-sm sm:col-span-2">
             <span className="mb-1 block text-gray-600">ที่อยู่{isNewCustomer && !match ? " *" : ""}</span>
-            <textarea className={input} rows={2} value={c.address} maxLength={500} onChange={(e) => update((d) => void (d.customer.address = e.target.value))} />
+            <textarea id="qf-address" className={input + bad("ที่อยู่")} rows={2} value={c.address} maxLength={500} onChange={(e) => update((d) => void (d.customer.address = e.target.value))} />
             {isNewCustomer && !match && <span className="mt-1 block text-xs text-gray-400">ลูกค้าใหม่ — ระบบจะเพิ่มเข้ารายชื่อลูกค้าให้อัตโนมัติเมื่อบันทึก</span>}
           </label>
           <label className="block text-sm">
@@ -422,7 +462,7 @@ export default function QuoteFormPage() {
       </section>
 
       {/* แพ็กเกจ */}
-      <section className={card}>
+      <section id="qf-package" className={card + (missing?.fields.includes("แพ็กเกจ") ? " ring-2 ring-red-200" : "")}>
         <h2 className="mb-3 font-semibold text-gray-800">แพ็กเกจ</h2>
         <div className="space-y-3">
           <div>
@@ -700,10 +740,41 @@ export default function QuoteFormPage() {
         </section>
       )}
 
-      {error && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-
-      {/* แถบยอดรวม + ปุ่มบันทึก */}
-      <div className="fixed inset-x-0 bottom-16 z-20 mx-auto max-w-md px-4 md:bottom-4 md:left-56 md:max-w-3xl">
+      {/* แถบยอดรวม + ปุ่มบันทึก — ข้อความเตือนอยู่เหนือปุ่ม จะได้เห็นทันทีที่กด */}
+      <div id="qf-save" className="fixed inset-x-0 bottom-16 z-20 mx-auto max-w-md px-4 md:bottom-4 md:left-56 md:max-w-3xl">
+        {missing && (
+          <div className="mb-2 rounded-2xl bg-white p-3 text-sm shadow-lg ring-1 ring-red-200">
+            <div className="flex items-start gap-2">
+              <div className="min-w-0 flex-1 space-y-0.5 text-red-700">
+                {missing.fields.length > 0 && (
+                  <p>
+                    ยังขาด: <b>{missing.fields.join(", ")}</b>
+                  </p>
+                )}
+                {missing.problems.map((t) => (
+                  <p key={t}>{t}</p>
+                ))}
+              </div>
+              <button type="button" onClick={() => setMissing(null)} aria-label="ปิด" className="px-1 text-lg leading-none text-gray-400">
+                ×
+              </button>
+            </div>
+            {(!id || incomplete) && !missing.problems.length && !missing.fields.includes("ชื่อลูกค้า") && (
+              <div className="mt-2 flex items-center gap-2 border-t border-gray-100 pt-2">
+                <p className="min-w-0 flex-1 text-xs text-gray-500">เก็บไว้ก่อนได้ — ยังไม่ออกเลขที่ใบ และยังดาวน์โหลด PDF ไม่ได้จนกว่าจะกรอกครบ</p>
+                <button
+                  type="button"
+                  onClick={() => save(true)}
+                  disabled={saving}
+                  className="flex-shrink-0 rounded-xl bg-gray-800 px-3 py-2 text-sm font-semibold text-white disabled:opacity-60"
+                >
+                  บันทึกเป็นร่าง
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        {error && <p className="mb-2 rounded-2xl bg-red-50 p-3 text-sm text-red-700 shadow-lg">{error}</p>}
         <div className="flex items-center gap-3 rounded-2xl bg-brand-navy px-4 py-3 text-white shadow-lg">
           <div className="min-w-0 flex-1">
             <div className="text-[11px] text-white/70">
@@ -713,7 +784,7 @@ export default function QuoteFormPage() {
           </div>
           <button
             type="button"
-            onClick={save}
+            onClick={() => save()}
             disabled={saving}
             className="rounded-xl bg-brand-red px-5 py-2.5 text-sm font-semibold text-white shadow hover:opacity-90 disabled:opacity-60"
           >
@@ -724,6 +795,8 @@ export default function QuoteFormPage() {
     </div>
   );
 }
+
+const FIELD_IDS: Record<string, string> = { ชื่อลูกค้า: "qf-name", เบอร์โทร: "qf-phone", ที่อยู่: "qf-address", แพ็กเกจ: "qf-package" };
 
 // บรรทัดรายการ — เซลเห็นอย่างเดียว, คนแก้ราคาได้แก้ทุกช่อง
 function LineEditor({ line, full, withInc, onChange, onRemove }: { line: Line; full: boolean; withInc?: boolean; onChange: (l: Line) => void; onRemove?: () => void }) {
