@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../../lib/api";
-import { CHANNEL_LABELS, formatBaht, formatDeposit, metaReplyHoursLeft, ticketNumber, type ChatMessage, type Conversation } from "../../lib/chat";
+import { CHANNEL_LABELS, formatBaht, formatDeposit, metaNoteText, metaReplyHoursLeft, ticketNumber, type ChatMessage, type Conversation } from "../../lib/chat";
 import TicketDetailsSheet from "./TicketDetailsSheet";
 import DepositSheet from "./DepositSheet";
 import CustomerInfoCard from "./CustomerInfoCard";
@@ -1007,6 +1007,16 @@ function MessageBubble({
       }
     : {};
 
+  const note = metaNoteText(m);
+  if (note) {
+    return (
+      <div className="my-2 flex justify-center">
+        <span className="text-center text-[12px] text-gray-400">
+          · Meta: {note} · {time} ·
+        </span>
+      </div>
+    );
+  }
   if (m.direction === "system") {
     return (
       <div className="my-3 flex justify-center">

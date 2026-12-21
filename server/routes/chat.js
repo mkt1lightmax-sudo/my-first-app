@@ -46,6 +46,9 @@ router.use("/reports", reportsRouter);
 router.use("/shop-stickers", require("./shopStickers"));
 
 // reply token ของ LINE ใช้ได้ไม่นาน — เผื่อเวลาไว้ให้ปลอดภัย
+// บันทึกภายในของ Meta Business Suite (ลูกค้าไม่เห็น) เช่น "Lead stage set to Qualified" — ไม่ใช้เป็นข้อความล่าสุดของแชท
+const META_NOTE = /^(Auto-label added:|Lead stage set to|Order status marked|Messenger automatically created a transfer request)/i;
+
 const REPLY_TOKEN_MAX_AGE_MS = 50 * 1000;
 
 // LINE ส่ง quoteToken ของข้อความที่เราเพิ่งส่งกลับมาด้วย — พักไว้ตาม message id แล้วให้ saveOutgoing เก็บลง meta
@@ -317,7 +320,8 @@ async function syncMetaHistory(account, convo, { minGapMs = 60000 } = {}) {
     );
     if (r.rows[0]) {
       added++;
-      if (!newest || at > newest.at) newest = { at, body, dir: inbound ? "in" : "out" };
+      const note = !inbound && META_NOTE.test(String(body).trim());
+      if (!note && (!newest || at > newest.at)) newest = { at, body, dir: inbound ? "in" : "out" };
     }
   }
   if (newest) {

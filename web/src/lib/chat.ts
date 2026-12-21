@@ -171,3 +171,19 @@ export function formatChatTime(iso: string | null) {
   if (now.getTime() - d.getTime() < 6 * 86400000) return d.toLocaleDateString("th-TH", { weekday: "short" });
   return d.toLocaleDateString("th-TH", { day: "numeric", month: "short" });
 }
+
+// บันทึกภายในของ Meta Business Suite ที่ติดมากับประวัติแชท (ลูกค้าไม่เห็น) → แสดงเป็นบรรทัดเล็กสีเทา
+const META_NOTE = /^(Auto-label added:|Lead stage set to|Order status marked|Messenger automatically created a transfer request)/i;
+export function metaNoteText(m: { direction: string; text: string | null; meta?: { auto?: boolean } | null }): string | null {
+  if (m.direction !== "out" || !m.meta?.auto) return null;
+  const t = String(m.text || "").trim();
+  if (!META_NOTE.test(t)) return null;
+  if (/transfer request/i.test(t)) return "Messenger ส่งต่อแชทอัตโนมัติ";
+  const auto = /^Auto-label added:/i.test(t) ? "ติดป้ายอัตโนมัติ: " : "";
+  const body = t.replace(/^Auto-label added:\s*/i, "").replace(/\.$/, "");
+  const lead = /^Lead stage set to\s+(.+)$/i.exec(body);
+  if (lead) return `${auto}สถานะลูกค้า → ${lead[1]}`;
+  const order = /^Order status marked as\s+(.+)$/i.exec(body);
+  if (order) return `${auto}สถานะคำสั่งซื้อ → ${order[1]}`;
+  return auto + body;
+}
