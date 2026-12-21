@@ -22,7 +22,7 @@ export type Line = {
   unit: string;
   price: number;
   disc: number;
-  inc: 0 | 1;
+  inc: 0 | 1 | 2; // อุปกรณ์เสริม: 1 รวมในยอด, 0 ไม่รวม, 2 ฟรี (แสดงมูลค่า ไม่นับยอด)
   lock?: 0 | 1;
   pkgId?: string;
   catId?: string;

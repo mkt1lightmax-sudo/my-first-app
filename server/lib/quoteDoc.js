@@ -79,6 +79,12 @@ const catalogFits = (c, pkg) =>
   (!c.kw || (pkg && Number(pkg.kw) === Number(c.kw))) && (!c.brand || (pkg && pkg.brand === c.brand));
 
 // รายการที่แอดมินพิมพ์เอง/แก้ราคาเอง
+// inc ของอุปกรณ์เสริม: 1 = รวมในยอด, 0 = ไม่รวม (ตัวเลือก), 2 = ฟรี (แสดงมูลค่า ไม่นับยอด — ตั้งได้เฉพาะคนแก้ราคาได้)
+function incOf(v) {
+  const n = Number(v);
+  return n === 0 ? 0 : n === 2 ? 2 : 1;
+}
+
 function freeLine(l) {
   return {
     desc: str(l?.desc, 4000),
@@ -86,7 +92,7 @@ function freeLine(l) {
     unit: str(l?.unit, 20) || "ชุด",
     price: num(l?.price, -100000000, 100000000),
     disc: num(l?.disc, 0, 100000000),
-    inc: Number(l?.inc) === 0 ? 0 : 1,
+    inc: incOf(l?.inc),
     lock: l?.lock ? 1 : 0,
     ...(l?.pkgId ? { pkgId: str(l.pkgId, 20) } : {}),
     ...(l?.catId ? { catId: str(l.catId, 20) } : {}),
@@ -177,12 +183,15 @@ function buildQuote(input, settings, opts = {}) {
     optLines = [];
     const usedOpt = new Set();
     for (const l of inOpts) {
-      const inc = Number(l?.inc) === 0 ? 0 : 1;
+      // เซลตั้ง "ฟรี" เองไม่ได้ — รายการที่ทีมตั้งฟรีไว้แล้วคงฟรีต่อ
+      const want = Number(l?.inc) === 0 ? 0 : 1;
       if (!l?.catId) {
-        optLines.push({ ...keptCustom(l, oldOpts, usedOpt), inc });
+        const kept = keptCustom(l, oldOpts, usedOpt);
+        optLines.push({ ...kept, inc: Number(kept.inc) === 2 ? 2 : want });
         continue;
       }
       const prev = oldOpts.find((o) => o.catId === l.catId);
+      const inc = Number(prev?.inc) === 2 ? 2 : want;
       const c = catById.get(l.catId);
       if (!prev && (!c || !catalogFits(c, pkg))) throw new QuoteError("อุปกรณ์เสริมที่เลือกใช้กับแพ็กเกจนี้ไม่ได้");
       if (prev && c && !catalogFits(c, pkg)) throw new QuoteError("อุปกรณ์เสริมที่เลือกใช้กับแพ็กเกจนี้ไม่ได้");
@@ -259,7 +268,7 @@ function buildQuote(input, settings, opts = {}) {
 // ลายนิ้วมือของสิ่งที่ลายเซ็นรับรอง
 function sigHash(q) {
   const pick = (rows) =>
-    (rows || []).map((l) => [l.desc || "", Number(l.qty) || 0, l.unit || "", Number(l.price) || 0, Number(l.disc) || 0, Number(l.inc) ? 1 : 0]);
+    (rows || []).map((l) => [l.desc || "", Number(l.qty) || 0, l.unit || "", Number(l.price) || 0, Number(l.disc) || 0, Number(l.inc) || 0]);
   const payload = [
     q.customer?.name || "",
     q.customer?.address || "",

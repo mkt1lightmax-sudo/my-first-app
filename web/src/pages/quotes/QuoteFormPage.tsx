@@ -578,10 +578,16 @@ export default function QuoteFormPage() {
                           {cat.unit}
                         </label>
                       )}
-                      <label className="flex items-center gap-1.5 text-gray-600">
-                        <input type="checkbox" className="accent-brand-navy" checked={l.inc === 1} onChange={(e) => update((d) => void (d.opts[idx].inc = e.target.checked ? 1 : 0))} />
-                        รวมในยอด
-                      </label>
+                      {full ? (
+                        <IncPicker value={l.inc} onChange={(v) => update((d) => void (d.opts[idx].inc = v))} />
+                      ) : l.inc === 2 ? (
+                        <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-semibold text-red-600">ฟรี</span>
+                      ) : (
+                        <label className="flex items-center gap-1.5 text-gray-600">
+                          <input type="checkbox" className="accent-brand-navy" checked={l.inc === 1} onChange={(e) => update((d) => void (d.opts[idx].inc = e.target.checked ? 1 : 0))} />
+                          รวมในยอด
+                        </label>
+                      )}
                       {full && (
                         <label className="flex items-center gap-1.5">
                           ราคา
@@ -625,7 +631,7 @@ export default function QuoteFormPage() {
               + เพิ่มรายการเสริมเอง
             </button>
           )}
-          <p className="mt-2 text-xs text-gray-400">ไม่ติ๊ก "รวมในยอด" = แสดงเป็นตัวเลือกในใบ แต่ไม่นับรวมยอด</p>
+          <p className="mt-2 text-xs text-gray-400">ไม่รวม = แสดงเป็นตัวเลือกในใบ แต่ไม่นับรวมยอด{full ? " · ฟรี = แสดงมูลค่า แต่ไม่คิดเงิน" : ""}</p>
         </section>
       )}
 
@@ -796,6 +802,29 @@ export default function QuoteFormPage() {
   );
 }
 
+// อุปกรณ์เสริม: รวมในยอด / ไม่รวม / ฟรี (เฉพาะคนแก้ราคาได้)
+function IncPicker({ value, onChange }: { value: Line["inc"]; onChange: (v: Line["inc"]) => void }) {
+  const opts: [Line["inc"], string][] = [
+    [1, "รวมในยอด"],
+    [0, "ไม่รวม"],
+    [2, "ฟรี"],
+  ];
+  return (
+    <span className="inline-flex overflow-hidden rounded-lg border border-gray-200 text-xs">
+      {opts.map(([v, label]) => (
+        <button
+          key={v}
+          type="button"
+          onClick={() => onChange(v)}
+          className={`px-2 py-1 ${value === v ? (v === 2 ? "bg-red-600 text-white" : "bg-brand-navy text-white") : "bg-white text-gray-600 hover:bg-gray-50"}`}
+        >
+          {label}
+        </button>
+      ))}
+    </span>
+  );
+}
+
 const FIELD_IDS: Record<string, string> = { ชื่อลูกค้า: "qf-name", เบอร์โทร: "qf-phone", ที่อยู่: "qf-address", แพ็กเกจ: "qf-package" };
 
 // บรรทัดรายการ — เซลเห็นอย่างเดียว, คนแก้ราคาได้แก้ทุกช่อง
@@ -806,7 +835,7 @@ function LineEditor({ line, full, withInc, onChange, onRemove }: { line: Line; f
       <div className="rounded-xl bg-gray-50 p-3 text-sm">
         <div className="flex justify-between gap-3">
           <span className="font-medium text-gray-800">{title}</span>
-          <span className="shrink-0 font-semibold text-brand-navy">{withInc && !line.inc ? "ไม่รวมในยอด" : `฿${bahtShort(lineAmount(line))}`}</span>
+          <span className="shrink-0 font-semibold text-brand-navy">{withInc && line.inc === 2 ? "ฟรี" : withInc && !line.inc ? "ไม่รวมในยอด" : `฿${bahtShort(lineAmount(line))}`}</span>
         </div>
         {rest.length > 0 && <p className="mt-1 whitespace-pre-line text-xs text-gray-500">{rest.join("\n")}</p>}
       </div>
@@ -835,13 +864,8 @@ function LineEditor({ line, full, withInc, onChange, onRemove }: { line: Line; f
           ส่วนลด
           <input type="number" min={0} className="w-24 rounded-lg border border-gray-200 px-2 py-1" value={line.disc} onChange={(e) => set({ disc: Math.max(0, Number(e.target.value) || 0) })} />
         </label>
-        {withInc && (
-          <label className="flex items-center gap-1 text-gray-600">
-            <input type="checkbox" className="accent-brand-navy" checked={line.inc === 1} onChange={(e) => set({ inc: e.target.checked ? 1 : 0 })} />
-            รวมในยอด
-          </label>
-        )}
-        <span className="ml-auto font-semibold text-brand-navy">฿{bahtShort(lineAmount(line))}</span>
+        {withInc && <IncPicker value={line.inc} onChange={(v) => set({ inc: v })} />}
+        <span className="ml-auto font-semibold text-brand-navy">{withInc && line.inc === 2 ? <span className="text-red-600">ฟรี</span> : `฿${bahtShort(lineAmount(line))}`}</span>
         {onRemove && (
           <button type="button" onClick={onRemove} className="text-xs text-red-600 hover:underline">
             ลบ

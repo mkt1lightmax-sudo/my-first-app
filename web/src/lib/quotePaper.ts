@@ -50,6 +50,8 @@ export const PAPER_CSS = `
 .qp .sum>.inst{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:0;align-items:stretch}
 .qp .inst .ic{padding:5px 8px;border-right:1px solid var(--p-line);display:flex;flex-direction:column;gap:1px}
 .qp .inst .ic:last-child{border-right:0}
+.qp .free{color:#c8102e}
+.qp .fv{color:var(--p-muted);font-weight:400}
 .qp .inst .il{font-weight:600;color:var(--p-navy)}
 .qp .inst .id{font-size:10px;color:var(--p-muted)}
 .qp .inst .ia{text-align:right;font-variant-numeric:tabular-nums;margin-top:2px}
@@ -83,11 +85,13 @@ const amount = (l: Line) => Math.round(((Number(l.qty) || 0) * (Number(l.price) 
 
 function lineRow(l: Line, i: number, isOpt: boolean) {
   if (!l.desc && !Number(l.price) && !Number(l.disc)) return "";
-  const off = isOpt && Number(l.inc) !== 1;
+  const free = isOpt && Number(l.inc) === 2;
+  const off = isOpt && !free && Number(l.inc) !== 1;
   return (
     `<div class="ln${off ? " off" : ""}"><div class="n">${i + 1}</div><div class="d">${esc(l.desc)}</div>` +
     `<div class="r">${qtyFmt(l.qty)}</div><div class="c">${esc(l.unit)}</div><div class="r">${fmtZ(l.price)}</div>` +
-    `<div class="r">${fmtZ(l.disc)}</div><div class="c">${isOpt ? (off ? "ไม่รวม" : "รวมในยอด") : ""}</div><div class="t">${fmtZ(amount(l))}</div></div>`
+    `<div class="r">${fmtZ(l.disc)}</div><div class="c">${free ? '<b class="free">ฟรี</b>' : isOpt ? (off ? "ไม่รวม" : "รวมในยอด") : ""}</div>` +
+    `<div class="t">${free ? `<s class="fv">${fmtZ(amount(l))}</s>` : fmtZ(amount(l))}</div></div>`
   );
 }
 
