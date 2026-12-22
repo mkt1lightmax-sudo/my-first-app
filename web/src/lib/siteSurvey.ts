@@ -64,53 +64,60 @@ export function thaiDateShort(d: Date) {
 
 export class PortraitError extends Error {}
 
-type StampInfo = { at: Date; fix: Fix; address: string; customer: string; staff: string };
+// tag = คำนำหน้าบรรทัดล่างสุด เช่น "สำรวจ"
+export type StampInfo = { at: Date; fix: Fix; address: string; customer: string; staff: string; tag?: string; gpsText?: string };
 
-export async function stampPhoto(file: File, info: StampInfo | null): Promise<Blob> {
+// วาดแถบเวลา — ใช้ตัวเดียวกันทั้งบนจอกล้องและบนรูปที่บันทึก จึงเห็นตรงกันเสมอ
+export function drawStamp(g: CanvasRenderingContext2D, w: number, h: number, info: StampInfo) {
+  const u = w > h ? w / 400 : w / 300; // หน่วยอ้างอิง (แนวตั้งแคบกว่า ตัวหนังสือจึงใหญ่ขึ้นตามสัดส่วน)
+  const font = (px: number, bold = false) => `${bold ? "700 " : ""}${Math.round(px * u)}px "Noto Sans Thai", Tahoma, sans-serif`;
+  const bandH = 92 * u;
+  g.fillStyle = "rgba(0,0,0,0.42)";
+  g.fillRect(0, h - bandH, w, bandH);
+  const x = 12 * u;
+  const hhmm = info.at.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", hour12: false });
+  g.fillStyle = "#fff";
+  g.textBaseline = "alphabetic";
+  g.font = font(30, true);
+  g.fillText(hhmm, x, h - bandH + 37 * u);
+  const tw = g.measureText(hhmm).width;
+  g.fillStyle = "#f5b800";
+  g.fillRect(x + tw + 8 * u, h - bandH + 12 * u, 3 * u, 30 * u);
+  g.fillStyle = "#fff";
+  const x2 = x + tw + 18 * u;
+  g.font = font(13);
+  g.fillText(thaiDateShort(info.at), x2, h - bandH + 25 * u);
+  g.font = font(11);
+  g.fillText(info.fix ? `${info.fix.lat.toFixed(6)}, ${info.fix.lng.toFixed(6)}` : info.gpsText || "ไม่มีพิกัด GPS", x2, h - bandH + 41 * u);
+  g.font = font(12);
+  g.fillText(fit(g, info.address || "-", w - 2 * x), x, h - bandH + 62 * u);
+  g.fillStyle = "#ddd";
+  g.font = font(11);
+  g.fillText(fit(g, [info.tag, info.customer, info.staff, "LIGHTMAX SOLAR"].filter(Boolean).join(" · "), w - 2 * x), x, h - bandH + 80 * u);
+}
+
+export const PHOTO_MAX = 1600;
+export const toJpeg = (c: HTMLCanvasElement) =>
+  new Promise<Blob>((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error("แปลงรูปไม่สำเร็จ"))), "image/jpeg", 0.82));
+
+export async function stampPhoto(file: File, info: StampInfo | null, allowPortrait = false): Promise<Blob> {
   const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
-  if (info && bmp.height > bmp.width) {
+  if (info && !allowPortrait && bmp.height > bmp.width) {
     bmp.close();
     throw new PortraitError("ต้องถ่ายรูปแนวนอน (ตามคู่มือ) — หมุนมือถือแล้วถ่ายใหม่");
   }
-  const MAX = 1600;
-  const k = Math.min(1, MAX / Math.max(bmp.width, bmp.height));
-  const w = Math.round(bmp.width * k);
-  const h = Math.round(bmp.height * k);
+  const k = Math.min(1, PHOTO_MAX / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas");
-  c.width = w;
-  c.height = h;
+  c.width = Math.round(bmp.width * k);
+  c.height = Math.round(bmp.height * k);
   const g = c.getContext("2d")!;
-  g.drawImage(bmp, 0, 0, w, h);
+  g.drawImage(bmp, 0, 0, c.width, c.height);
   bmp.close();
   if (info) {
     await document.fonts?.ready;
-    const u = w / 400; // หน่วยอ้างอิง (ภาพกว้าง 400 = 1)
-    const font = (px: number, bold = false) => `${bold ? "700 " : ""}${Math.round(px * u)}px "Noto Sans Thai", Tahoma, sans-serif`;
-    const bandH = 92 * u;
-    g.fillStyle = "rgba(0,0,0,0.42)";
-    g.fillRect(0, h - bandH, w, bandH);
-    const x = 12 * u;
-    const hhmm = info.at.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", hour12: false });
-    g.fillStyle = "#fff";
-    g.textBaseline = "alphabetic";
-    g.font = font(30, true);
-    g.fillText(hhmm, x, h - bandH + 37 * u);
-    const tw = g.measureText(hhmm).width;
-    g.fillStyle = "#f5b800";
-    g.fillRect(x + tw + 8 * u, h - bandH + 12 * u, 3 * u, 30 * u);
-    g.fillStyle = "#fff";
-    const x2 = x + tw + 18 * u;
-    g.font = font(13);
-    g.fillText(thaiDateShort(info.at), x2, h - bandH + 25 * u);
-    g.font = font(11);
-    g.fillText(info.fix ? `${info.fix.lat.toFixed(6)}, ${info.fix.lng.toFixed(6)}` : "ไม่มีพิกัด GPS", x2, h - bandH + 41 * u);
-    g.font = font(12);
-    g.fillText(fit(g, info.address || "-", w - 2 * x), x, h - bandH + 62 * u);
-    g.fillStyle = "#ddd";
-    g.font = font(11);
-    g.fillText(fit(g, `สำรวจ · ${info.customer} · ${info.staff} · LIGHTMAX SOLAR`, w - 2 * x), x, h - bandH + 80 * u);
+    drawStamp(g, c.width, c.height, info);
   }
-  return await new Promise<Blob>((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error("แปลงรูปไม่สำเร็จ"))), "image/jpeg", 0.82));
+  return toJpeg(c);
 }
 
 function fit(g: CanvasRenderingContext2D, text: string, max: number) {

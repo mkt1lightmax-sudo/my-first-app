@@ -69,6 +69,10 @@ export async function saveUrl(url: string, name: string): Promise<string> {
   if (!res.ok) throw new Error(res.status === 410 ? "ไฟล์นี้หมดอายุแล้ว" : "ดึงไฟล์ไม่สำเร็จ");
   const blob = await res.blob();
   const f = new File([blob], name, { type: blob.type || "image/jpeg" });
+  return saveFile(f);
+}
+
+export async function saveFile(f: File): Promise<string> {
   const touch = window.matchMedia("(pointer: coarse)").matches;
   if (touch && canShareFiles(f)) {
     // ผู้ใช้กดยกเลิก = จบ / เบราว์เซอร์ไม่ยอมแชร์ (เช่น iPhone หลังรอโหลดนาน) = ดาวน์โหลดแทน

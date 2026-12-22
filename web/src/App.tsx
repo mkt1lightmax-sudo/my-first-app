@@ -1,6 +1,8 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider } from './context/AuthContext'
 import SiteSurveyListPage from './pages/siteSurveys/SiteSurveyListPage'
+import PhotoFoldersPage from './pages/photos/PhotoFoldersPage'
+import PhotoFolderPage from './pages/photos/PhotoFolderPage'
 import SiteSurveyPage from './pages/siteSurveys/SiteSurveyPage'
 import ProtectedRoute, { RequirePermission } from './components/ProtectedRoute'
 import Layout from './components/Layout'
@@ -53,6 +55,8 @@ function App() {
               <Route path="/chat/accounts" element={<ChatAccountsPage />} />
               <Route path="/chat/stickers" element={<ShopStickersPage />} />
               <Route path="/quotes/settings" element={<QuoteSettingsPage />} />
+              <Route path="/photos" element={<PhotoFoldersPage />} />
+              <Route path="/photos/:id" element={<PhotoFolderPage />} />
               <Route path="/site-surveys" element={<SiteSurveyListPage />} />
               <Route path="/site-surveys/:id" element={<SiteSurveyPage />} />
               <Route path="/quotes" element={<RequirePermission permission="quotes.view"><QuoteListPage /></RequirePermission>} />

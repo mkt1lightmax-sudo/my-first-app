@@ -106,7 +106,7 @@ export default function SiteSurveyPage() {
       if (f) setFix(f);
       const blob = await stampPhoto(
         file,
-        p.slot.drawing ? null : { at, fix: f, address: d.address || "", customer: d.customerName || "", staff: staff?.name || "" }
+        p.slot.drawing ? null : { at, fix: f, address: d.address || "", customer: d.customerName || "", staff: staff?.name || "", tag: "สำรวจ" }
       );
       const photos = await uploadPhoto(job.id, p.slot.key, p.idx, blob, at, f);
       setJob((j) => (j ? { ...j, photos } : j));

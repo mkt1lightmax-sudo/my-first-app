@@ -5,7 +5,21 @@ import { saveUrl } from "./mediaActions";
 import { useBackToClose } from "../../lib/useBackToClose";
 
 // ดูรูปเต็มจอ: มือถือปัดซ้าย-ขวา / คอมกดลูกศร เพื่อดูรูปอื่นในแชทเดียวกัน — แตะรูป = ขยายแล้วเลื่อนดู
-export default function ImageViewer({ images, startId, onClose }: { images: ChatMessage[]; startId: number; onClose: () => void }) {
+// ใช้กับรูปหน้างานด้วย: ส่ง urlOf (ลิงก์รูป) / nameOf (ชื่อไฟล์) / onDelete มาเอง
+type Props<T extends { id: number }> = {
+  images: T[];
+  startId: number;
+  onClose: () => void;
+  urlOf: (m: T) => string;
+  nameOf?: (m: T) => string;
+  onDelete?: (m: T) => void;
+};
+
+export default function ChatImageViewer(props: { images: ChatMessage[]; startId: number; onClose: () => void }) {
+  return <ImageViewer {...props} urlOf={mediaUrl} />;
+}
+
+export function ImageViewer<T extends { id: number }>({ images, startId, onClose, urlOf, nameOf, onDelete }: Props<T>) {
   useBackToClose(onClose);
   const stripRef = useRef<HTMLDivElement>(null);
   const [index, setIndex] = useState(() => Math.max(0, images.findIndex((m) => m.id === startId)));
@@ -54,7 +68,7 @@ export default function ImageViewer({ images, startId, onClose }: { images: Chat
   });
 
   if (!current) return null;
-  const src = mediaUrl(current);
+  const src = urlOf(current);
   const touch = window.matchMedia("(pointer: coarse)").matches;
   const arrow = "absolute top-1/2 hidden h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-3xl leading-none text-white hover:bg-white/30 md:flex";
 
@@ -65,7 +79,7 @@ export default function ImageViewer({ images, startId, onClose }: { images: Chat
           {index + 1} / {images.length}
         </span>
         <button
-          onClick={() => saveUrl(src, `lightmax-${Date.now()}.jpg`).catch((err) => window.alert(err instanceof Error ? err.message : "บันทึกไม่สำเร็จ"))}
+          onClick={() => saveUrl(src, nameOf ? nameOf(current) : `lightmax-${Date.now()}.jpg`).catch((err) => window.alert(err instanceof Error ? err.message : "บันทึกไม่สำเร็จ"))}
           className="flex h-9 items-center whitespace-nowrap rounded-full bg-white/15 px-3 hover:bg-white/25"
         >
           ⬇ บันทึก / แชร์
@@ -75,6 +89,11 @@ export default function ImageViewer({ images, startId, onClose }: { images: Chat
           <a href={src} target="_blank" rel="noreferrer" className="flex h-9 items-center whitespace-nowrap px-2 underline">
             เปิดในแท็บใหม่
           </a>
+        )}
+        {onDelete && (
+          <button onClick={() => onDelete(current)} className="flex h-9 items-center whitespace-nowrap rounded-full bg-white/15 px-3 hover:bg-white/25">
+            ลบ
+          </button>
         )}
         <button onClick={onClose} aria-label="ปิด" className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-white text-base font-semibold text-gray-900">
           ✕
@@ -93,7 +112,7 @@ export default function ImageViewer({ images, startId, onClose }: { images: Chat
           {images.map((m, i) => (
             <div key={m.id} className="h-full w-full flex-shrink-0 snap-center snap-always" onClick={onClose}>
               {/* โหลดเฉพาะรูปที่ดูอยู่กับรูปข้างๆ (ประหยัดเน็ตและฐานข้อมูล) */}
-              {Math.abs(i - index) <= 1 && <Slide src={mediaUrl(m)} zoomed={zoomed && i === index} onToggle={() => setZoomed((z) => !z)} />}
+              {Math.abs(i - index) <= 1 && <Slide src={urlOf(m)} zoomed={zoomed && i === index} onToggle={() => setZoomed((z) => !z)} />}
             </div>
           ))}
         </div>

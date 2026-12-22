@@ -196,11 +196,21 @@ export default function Layout() {
               )}
               {isOwner(staff) && (
                 <Link
-                  to="/site-surveys"
+                  to="/photos"
                   onClick={() => setMenuOpen(false)}
                   className="mt-2 flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
                 >
                   <span className="w-4 text-center text-sm leading-none">📷</span>
+                  รูปหน้างาน
+                </Link>
+              )}
+              {isOwner(staff) && (
+                <Link
+                  to="/site-surveys"
+                  onClick={() => setMenuOpen(false)}
+                  className="mt-2 flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+                >
+                  <span className="w-4 text-center text-sm leading-none">📋</span>
                   สำรวจหน้างาน (ภาคผนวก ข)
                 </Link>
               )}
