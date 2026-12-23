@@ -1,4 +1,5 @@
 // คิวสำรวจหน้างาน: เลือกได้เฉพาะช่องเวลาที่กำหนด งานละ 2 ชม. คิดแยกตามช่างสำรวจ
+// - งานสำรวจด้วยกันรับรอบติดกันได้ (2026-12-23) — กฎพักเที่ยง/เดินทางข้างล่างใช้เฉพาะกับงานประเภทอื่น (ติดตั้ง / นำเสนอ)
 // - งานที่คร่อมพักเที่ยง (12:00–13:00) เช่น นัด 11:00 จบ 13:00 → พักเที่ยงหลังงาน ช่างว่างอีกทีตอน 14:00
 // - เผื่อเดินทาง 1 ชม. ระหว่างงาน (งานจบ 15:00 → งานถัดไปเริ่มได้ 16:00)
 // - ช่างแจ้งหยุดได้: ทั้งวัน / ครึ่งเช้า (ก่อน 12:00) / ครึ่งบ่าย (ตั้งแต่ 13:00)
@@ -45,9 +46,10 @@ function conflictReason({ work, busy }, appointments, offs) {
     if (overlaps(work, offInterval(o))) return PERIOD_LABELS[o.period];
   }
   for (const a of appointments) {
-    const b = busyInterval(a);
+    const survey = a.type === "site_survey";
+    const b = survey ? { start: new Date(a.scheduled_start), end: new Date(a.scheduled_end) } : busyInterval(a);
     const withTravel = (x) => ({ start: x.start, end: new Date(x.end.getTime() + TRAVEL) });
-    if (overlaps(withTravel(busy), withTravel(b))) return `ติดงาน ${hhmm(a.scheduled_start)}–${hhmm(a.scheduled_end)} · ${a.customer_name}`;
+    if (survey ? overlaps(work, b) : overlaps(withTravel(busy), withTravel(b))) return `ติดงาน ${hhmm(a.scheduled_start)}–${hhmm(a.scheduled_end)} · ${a.customer_name}`;
   }
   return null;
 }
