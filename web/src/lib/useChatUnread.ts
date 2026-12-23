@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "./api";
-import { pollWhileVisible } from "./poll";
+import { subscribeChatPulse } from "./chatPulse";
 
-const POLL_MS = 15000;
 const BASE_TITLE = "LIGHTMAX SOLAR";
 
 // เสียง "ติ๊ง" สั้นๆ สร้างจากเบราว์เซอร์เอง (ไม่ต้องมีไฟล์เสียง)
@@ -53,29 +51,17 @@ export function useChatUnread(enabled: boolean) {
 
   useEffect(() => {
     if (!enabled) return;
-    let alive = true;
-
-    function load() {
-      api
-        .get<{ ok: true; unread: number; latest: string | null }>("/chat/unread-count")
-        .then((d) => {
-          if (!alive) return;
-          setUnread(d.unread);
-          // ข้อความลูกค้าใหม่กว่าที่เคยเห็น → เล่นเสียง (ไม่เล่นตอนโหลดครั้งแรก)
-          if (lastSeen.current && d.latest && d.latest > lastSeen.current && isChatSoundOn()) playDing();
-          if (d.latest) lastSeen.current = d.latest;
-          else if (!lastSeen.current) lastSeen.current = new Date(0).toISOString();
-        })
-        .catch(() => {});
-    }
-
-    load();
     // เช็กเฉพาะตอนเปิดดูหน้าจอ · กลับมาที่แท็บ/แอป → อัปเดตทันที
-    const stop = pollWhileVisible(load, POLL_MS);
-    return () => {
-      alive = false;
-      stop();
-    };
+    return subscribeChatPulse({
+      onPulse: (d) => {
+        if (!d) return;
+        setUnread(d.unread);
+        // ข้อความลูกค้าใหม่กว่าที่เคยเห็น → เล่นเสียง (ไม่เล่นตอนโหลดครั้งแรก)
+        if (lastSeen.current && d.latest && d.latest > lastSeen.current && isChatSoundOn()) playDing();
+        if (d.latest) lastSeen.current = d.latest;
+        else if (!lastSeen.current) lastSeen.current = new Date(0).toISOString();
+      },
+    });
   }, [enabled]);
 
   useEffect(() => {

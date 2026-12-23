@@ -20,7 +20,7 @@ import ForwardSheet from "./ForwardSheet";
 import { hasMedia, saveMedia, shareMedia } from "./mediaActions";
 import { BookmarkIcon, CheckCircleIcon, ChevronLeftIcon, ImageIcon, MoreIcon, SendIcon } from "../../components/icons";
 import { blobToBase64, prepareImage, type PreparedImage } from "../../lib/imageResize";
-import { pollWhileVisible } from "../../lib/poll";
+import { FULL_RELOAD_MS, subscribeChatPulse } from "../../lib/chatPulse";
 import TypingDots from "./TypingDots";
 
 export default function ChatThreadPage() {
@@ -95,21 +95,43 @@ export default function ChatThreadPage() {
   const lastCount = useRef(0);
   const stickToBottom = useRef(true); // ผู้ใช้อยู่ล่างสุดอยู่ไหม (ถ้าเลื่อนขึ้นไปอ่านของเก่า จะไม่ดึงลงเอง)
 
+  const idRef = useRef(id);
+  idRef.current = id;
+  const synced = useRef<{ version: string | null; at: number; busy: number }>({ version: null, at: 0, busy: 0 }); // เวอร์ชันของห้องที่โชว์อยู่
+
   function load() {
+    const mine = (synced.current.busy = synced.current.at = Date.now());
     return api
-      .get<{ ok: true; conversation: Conversation; viewOnly?: boolean; messages: ChatMessage[]; typing?: string[] }>(`/chat/conversations/${id}/messages`)
+      .get<{ ok: true; version: string; conversation: Conversation; viewOnly?: boolean; messages: ChatMessage[]; typing?: string[] }>(`/chat/conversations/${id}/messages`)
       .then((data) => {
+        if (idRef.current !== id) return; // เปลี่ยนห้องไปแล้วระหว่างรอ
+        synced.current.version = data.version;
         setConversation(data.conversation);
         setMessages(data.messages);
         setViewOnly(!!data.viewOnly);
         setTyping(data.typing ?? []);
       })
-      .catch((err) => setError(err instanceof ApiError ? err.message : "โหลดแชทไม่สำเร็จ"));
+      .catch((err) => idRef.current === id && setError(err instanceof ApiError ? err.message : "โหลดแชทไม่สำเร็จ"))
+      .finally(() => {
+        if (synced.current.busy === mine) synced.current.busy = 0;
+      });
   }
 
   useEffect(() => {
+    synced.current.version = null;
     load();
-    return pollWhileVisible(load, 5000); // เช็กข้อความใหม่ทุก 5 วินาที (เฉพาะตอนเปิดดูหน้าจอ)
+    // เช็กข้อความใหม่ทุก 5 วินาที (เฉพาะตอนเปิดดูหน้าจอ) — โหลดทั้งห้องเฉพาะตอนมีอะไรเปลี่ยน
+    return subscribeChatPulse({
+      fast: true,
+      conv: Number(id),
+      onPulse: (p) => {
+        if (!p || p.conv !== Number(id)) return;
+        setTyping(p.typing[p.conv] ? [p.typing[p.conv]] : []);
+        const { version, at, busy } = synced.current;
+        if (busy && Date.now() - busy < 20000) return;
+        if (p.thread !== version || Date.now() - at >= FULL_RELOAD_MS) load();
+      },
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 

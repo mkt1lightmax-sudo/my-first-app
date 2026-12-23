@@ -475,6 +475,24 @@ function selectConvo(id, staffId) {
   return query(`SELECT ${CONVO_COLUMNS} FROM ${convoFrom(staffId)} WHERE c.id = $1`, [id]).then((r) => r.rows[0]);
 }
 
+// ---------- รหัสเวอร์ชัน: เปลี่ยน = มีอะไรใหม่ หน้าเว็บค่อยโหลดชุดเต็ม ----------
+// xmin = เลขรายการที่แก้แถวนั้นล่าสุด (Postgres เปลี่ยนให้เองทุกครั้งที่แถวถูกแก้) จึงไม่ต้องไล่แก้ทุกจุดที่บันทึกแชท
+const rowHash = (key, table) => `(SELECT sum(hashtextextended(${key} || ':' || xmin::text, 0)) FROM ${table})`;
+const LIST_VERSION = `md5(concat_ws('|',
+  ${rowHash("id", "chat_conversations")}, ${rowHash("id", "chat_deals")}, ${rowHash("staff_id || ':' || conversation_id", "chat_follows")},
+  (SELECT string_agg(concat_ws(':', id, name, role), ',' ORDER BY id) FROM staff)))`;
+
+// ไม่นับ unread_count เพราะการเปิดอ่านเองก็เปลี่ยนค่านี้ (จะโหลดซ้ำโดยไม่จำเป็น)
+async function threadVersion(convo) {
+  const m = (
+    await query(
+      "SELECT count(*) AS n, sum(hashtextextended(id || ':' || xmin::text, 0)) AS h FROM chat_messages WHERE conversation_id = $1",
+      [convo.id]
+    )
+  ).rows[0];
+  return crypto.createHash("sha1").update(JSON.stringify([{ ...convo, unread_count: 0 }, m.n, m.h])).digest("hex");
+}
+
 // รายการแชท (ทิกเก็ต) — ตัวกรองทั้งหมดเป็น query string:
 //   view=mine|all|closed|deposit  (deposit = มัดจำแล้ว เห็นของทุกคน ทั้งที่เปิดและปิด; ค่าเริ่มต้น all = ทิกเก็ตที่เปิดอยู่ทั้งหมด)
 //   read=unread|read   replied=yes|no   sort=new|old   q=คำค้น   followed=1   spam=1
@@ -518,6 +536,7 @@ router.get("/conversations", requireAuth, requirePermission("chat.view"), async 
     );
   }
 
+  const version = (await query(`SELECT ${LIST_VERSION} AS v`)).rows[0].v; // ต้องอ่านก่อนข้อมูล กันพลาดของที่เข้ามาระหว่างโหลด
   const order = q.sort === "old" ? "ASC" : "DESC";
   const result = await query(
     `SELECT ${CONVO_COLUMNS} FROM ${convoFrom(req.staff.id)}
@@ -597,7 +616,7 @@ router.get("/conversations", requireAuth, requirePermission("chat.view"), async 
     for (const r of t.rows) typing[r.id] = r.names;
   }
 
-  res.json({ ok: true, conversations: result.rows, kept, counts, byAssignee, unassignedCount, typing });
+  res.json({ ok: true, version, conversations: result.rows, kept, counts, byAssignee, unassignedCount, typing });
 });
 
 // ---------- การจัดการทิกเก็ต ----------
@@ -786,6 +805,45 @@ router.get("/unread-count", requireAuth, requirePermission("chat.view"), async (
   res.json({ ok: true, unread: r.unread, latest: r.latest });
 });
 
+// ตัวเช็กแชทรวม (หน้าเว็บเรียกทุก ~5 วินาที แทนการโหลดรายชื่อ + ห้องแชทซ้ำทั้งชุด)
+// ?conv=ไอดีห้องที่เปิดอยู่
+router.get("/pulse", requireAuth, requirePermission("chat.view"), async (req, res) => {
+  const convId = /^\d{1,9}$/.test(String(req.query.conv || "")) ? Number(req.query.conv) : null;
+  let thread = null;
+  if (convId) {
+    let convo = await selectConvo(convId, req.staff.id);
+    if (convo && canReadConvo(req.staff, convo)) {
+      if (convo.channel === "messenger" && Date.now() - (lastHistorySync.get(convo.id) || 0) >= 60000) {
+        const account = await getAccount(convo.account_id);
+        const raw = (await query("SELECT id, external_user_id FROM chat_conversations WHERE id = $1", [convo.id])).rows[0];
+        if (await syncMetaHistory(account, raw).catch(() => 0)) convo = (await selectConvo(convId, req.staff.id)) || convo;
+      }
+      thread = await threadVersion(convo);
+    } else thread = "none"; // ถูกลบ/ไม่มีสิทธิ์แล้ว — หน้าเว็บจะโหลดห้องและได้ข้อความแจ้งเอง
+  }
+
+  const scopeSql = visibleScope(req.staff, "c.assigned_staff_id", "$1");
+  const r = (
+    await query(
+      `SELECT ${LIST_VERSION} AS list, u.unread, u.latest, COALESCE(t.typing, '{}'::jsonb) AS typing
+       FROM (SELECT COUNT(*) FILTER (WHERE unread_count > 0)::int AS unread, MAX(last_inbound_at) AS latest
+             FROM chat_conversations c WHERE status = 'open' AND NOT is_spam AND $1::int IS NOT NULL ${scopeSql ? `AND ${scopeSql}` : ""}) u,
+            (SELECT jsonb_object_agg(x.id, x.names) AS typing
+             FROM (SELECT t.conversation_id AS id, string_agg(s.name, ', ' ORDER BY s.name) AS names
+                   FROM chat_typing t JOIN staff s ON s.id = t.staff_id JOIN chat_conversations c ON c.id = t.conversation_id
+                   WHERE t.staff_id <> $1 AND t.at > now() - interval '${TYPING_TTL}'
+                   ${scopeSql ? `AND (${scopeSql} OR c.deposit_amount IS NOT NULL)` : ""}
+                   GROUP BY t.conversation_id) x) t`,
+      [req.staff.id]
+    )
+  ).rows[0];
+  // ตรวจการเชื่อม LINE/Facebook ทุก ~30 นาที (ดูคำอธิบายที่ /unread-count)
+  if (req.staff.is_owner || can(req.staff, "chat.viewAll")) {
+    await health.runHealthCheck().catch((err) => console.error("health check failed:", err.message));
+  }
+  res.json({ ok: true, unread: r.unread, latest: r.latest, list: r.list, typing: r.typing, conv: convId, thread });
+});
+
 // ป้ายทั้งหมด (ป้ายตั้งต้น + ป้ายที่ทีมสร้างเอง)
 router.get("/tags", requireAuth, requirePermission("chat.view"), async (req, res) => {
   const result = await query("SELECT DISTINCT unnest(tags) AS tag FROM chat_conversations");
@@ -877,6 +935,7 @@ router.get("/conversations/:id/messages", requireAuth, requirePermission("chat.v
     await syncMetaHistory(account, raw).catch(() => {});
   }
 
+  const version = await threadVersion(convo); // ต้องอ่านก่อนข้อความ กันพลาดของที่เข้ามาระหว่างโหลด
   const messages = await query(
     `SELECT m.id, m.direction, m.message_type, m.text, m.meta, m.created_at, s.name AS staff_name,
             (m.external_message_id IS NOT NULL) AS has_external
@@ -886,7 +945,7 @@ router.get("/conversations/:id/messages", requireAuth, requirePermission("chat.v
   );
   // คนที่ดูได้อย่างเดียวเปิดอ่าน ต้องไม่ลบเครื่องหมาย "ยังไม่อ่าน" ของผู้ดูแล
   if (!viewOnly) await query("UPDATE chat_conversations SET unread_count = 0 WHERE id = $1 AND unread_count > 0", [convo.id]);
-  res.json({ ok: true, conversation: convo, viewOnly, messages: messages.rows, typing: await typingNames(convo.id, req.staff.id) });
+  res.json({ ok: true, version, conversation: convo, viewOnly, messages: messages.rows, typing: await typingNames(convo.id, req.staff.id) });
 });
 
 // ---------- "กำลังพิมพ์" ภายในทีม ----------

@@ -18,7 +18,7 @@ import { useAuth } from "../../context/AuthContext";
 import { can, isOwner } from "../../lib/permissions";
 import FilterSheet from "./FilterSheet";
 import AssigneeList from "./AssigneeList";
-import { pollWhileVisible } from "../../lib/poll";
+import { FULL_RELOAD_MS, subscribeChatPulse } from "../../lib/chatPulse";
 import TypingDots from "./TypingDots";
 import { useIsDesktop } from "../../lib/useMediaQuery";
 
@@ -39,6 +39,7 @@ type Saved = {
   orderedAt: number;
 };
 let saved: Saved | null = null;
+const LIST_GAP_MS = 10000; // โหลดรายชื่อทั้งชุดถี่สุดทุก 10 วินาที แม้ข้อความเข้ารัวๆ
 const SAVED_MAX_AGE = 30 * 60 * 1000;
 const TOP_ZONE = 8; // เลื่อนไม่เกินนี้ (px) ถือว่าอยู่บนสุด
 
@@ -138,9 +139,12 @@ export default function ChatListPage() {
 
     let stopped = false;
     let latest = 0;
+    let version: string | null = null; // เวอร์ชันของรายชื่อที่โชว์อยู่
+    let loadedAt = 0;
     // resort = เรียงใหม่ตามเวลา; ไม่ใช่ = ถ้ากำลังไล่ตอบอยู่ อัปเดตข้อมูลแต่ไม่ขยับลำดับ
     function load(resort = false) {
       const request = ++latest;
+      loadedAt = Date.now();
       const shown = listRef.current;
       const hold = () => !resort && shown.length > 0 && (pinned.current || openIdRef.current !== null || (scroller()?.scrollTop ?? 0) > TOP_ZONE);
       if (resort) pinned.current = false;
@@ -149,6 +153,7 @@ export default function ChatListPage() {
       api
         .get<{
           ok: true;
+          version: string;
           conversations: Conversation[];
           kept?: Conversation[];
           counts: ChatCounts;
@@ -158,6 +163,7 @@ export default function ChatListPage() {
         }>(`/chat/conversations?${p}${keep}`)
         .then((d) => {
           if (stopped || request !== latest) return;
+          version = d.version;
           if (keep && hold()) {
             const fresh = new Map([...d.conversations, ...(d.kept ?? [])].map((c) => [c.id, c]));
             listRef.current = shown.flatMap((c) => fresh.get(c.id) ?? []);
@@ -190,7 +196,16 @@ export default function ChatListPage() {
       load(true);
     }
     keepFirstLoad.current = false;
-    const stopPolling = pollWhileVisible(() => load(), 10000); // เช็กข้อความใหม่ทุก 10 วินาที (เฉพาะตอนเปิดดูหน้าจอ)
+    const stopPolling = subscribeChatPulse({
+      fast: true,
+      onPulse: (p) => {
+        if (!p) return setError("โหลดรายการแชทไม่สำเร็จ");
+        setTyping(p.typing);
+        const age = Date.now() - loadedAt;
+        if ((p.list !== version && age >= LIST_GAP_MS) || age >= FULL_RELOAD_MS) load();
+        else if (version) setError(null);
+      },
+    });
     return () => {
       stopped = true;
       stopPolling();
