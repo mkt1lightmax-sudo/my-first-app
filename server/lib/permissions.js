@@ -25,6 +25,7 @@ const PERMISSIONS = {
   "quotes.viewAll": ["admin", "assistant", "viewer"],                   // เห็นใบเสนอราคาทุกใบ
   "quotes.create": ["admin", "assistant", "sales"],                     // สร้าง/แก้ใบ, พิมพ์ PDF (เซล: เฉพาะใบตัวเอง)
   "quotes.editPrice": ["admin", "assistant"],                           // แก้ราคา ส่วนลด VAT เพิ่มรายการเอง เลือกสาขา (อนุมัติ/ลบ/ตั้งราคากลาง = เจ้าของเท่านั้น)
+  "photos.use": ["surveyor", "installer"],                              // รูปหน้างาน: เห็นทุกโฟลเดอร์ ถ่าย/ดู/โหลดได้ (ลบได้เฉพาะเจ้าของ)
   "staff.manage": ["admin"],                              // เพิ่ม/ลบพนักงาน (แอดมินจัดการแอดมินด้วยกันไม่ได้)
 };
 

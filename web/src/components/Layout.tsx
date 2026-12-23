@@ -194,7 +194,7 @@ export default function Layout() {
                   ตั้งค่าใบเสนอราคา
                 </Link>
               )}
-              {isOwner(staff) && (
+              {can(staff, "photos.use") && (
                 <Link
                   to="/photos"
                   onClick={() => setMenuOpen(false)}

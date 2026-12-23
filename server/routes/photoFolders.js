@@ -1,13 +1,14 @@
-// รูปหน้างาน: โฟลเดอร์แยกตามลูกค้า ถ่ายด้วยกล้องในแอป — ตอนนี้ใช้ได้เฉพาะเจ้าของระบบ
+// รูปหน้างาน: โฟลเดอร์แยกตามลูกค้า ถ่ายด้วยกล้องในแอป
+// ช่าง (ผู้สำรวจ/ช่างติดตั้ง) เห็นทุกโฟลเดอร์ ถ่ายและดูได้ — ลบได้เฉพาะเจ้าของ
 const express = require("express");
 const { Readable } = require("stream");
 const { query } = require("../db/pool");
 const { requireAuth } = require("../middleware/auth");
-const { requireOwner } = require("../lib/permissions");
+const { requirePermission, requireOwner } = require("../lib/permissions");
 const photoStore = require("../lib/photoStore");
 
 const router = express.Router();
-router.use(requireAuth, requireOwner);
+router.use(requireAuth, requirePermission("photos.use"));
 
 const MAX_PHOTO_BYTES = 3 * 1024 * 1024;
 // ยังไม่ต่อ Blob = รูปอยู่ในฐานข้อมูล ให้ลองได้จำนวนจำกัด กันฐานข้อมูลเต็ม
@@ -21,7 +22,8 @@ const coord = (v, max) => {
 };
 const notFound = (res) => res.status(404).json({ ok: false, error: "ไม่พบโฟลเดอร์" });
 const findFolder = async (id) => (await query("SELECT * FROM photo_folders WHERE id = $1", [toId(id)])).rows[0];
-const PHOTO_COLS = "id, taken_at, lat, lng, bytes";
+const PHOTO_COLS = "id, taken_at, lat, lng, bytes, kind";
+const KINDS = ["survey", "installed", "checkin"]; // ตรงกับ PHOTO_KINDS ใน web/src/lib/photoFolders.ts
 
 router.get("/", async (req, res) => {
   const r = await query(
@@ -61,7 +63,7 @@ router.get("/photo/:photoId", async (req, res) => {
   Readable.fromWeb(f.body).on("error", () => res.destroy()).pipe(res);
 });
 
-router.delete("/photo/:photoId", async (req, res) => {
+router.delete("/photo/:photoId", requireOwner, async (req, res) => {
   const p = (await query("DELETE FROM folder_photos WHERE id = $1 RETURNING path", [toId(req.params.photoId)])).rows[0];
   if (p) await photoStore.remove(p.path);
   res.json({ ok: true });
@@ -83,7 +85,7 @@ router.put("/:id", async (req, res) => {
   res.json({ ok: true, folder: r.rows[0] });
 });
 
-router.delete("/:id", async (req, res) => {
+router.delete("/:id", requireOwner, async (req, res) => {
   const folder = await findFolder(req.params.id);
   if (!folder) return notFound(res);
   const photos = (await query("DELETE FROM folder_photos WHERE folder_id = $1 RETURNING path", [folder.id])).rows;
@@ -111,9 +113,9 @@ router.post("/:id/photos", express.raw({ type: "image/jpeg", limit: MAX_PHOTO_BY
   const takenAt = Number.isNaN(at.getTime()) ? new Date() : at;
   const path = await photoStore.save(`photo-folders/${folder.id}/${takenAt.getTime()}.jpg`, req.body, "image/jpeg");
   const r = await query(
-    `INSERT INTO folder_photos (folder_id, client_key, path, bytes, taken_at, lat, lng, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (client_key) DO NOTHING RETURNING ${PHOTO_COLS}`,
-    [folder.id, key, path, req.body.length, takenAt.toISOString(), coord(req.query.lat, 90), coord(req.query.lng, 180), req.staff.id]
+    `INSERT INTO folder_photos (folder_id, client_key, path, bytes, taken_at, lat, lng, created_by, kind)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (client_key) DO NOTHING RETURNING ${PHOTO_COLS}`,
+    [folder.id, key, path, req.body.length, takenAt.toISOString(), coord(req.query.lat, 90), coord(req.query.lng, 180), req.staff.id, KINDS.includes(req.query.kind) ? req.query.kind : null]
   );
   if (!r.rows[0]) await photoStore.remove(path);
   await query("UPDATE photo_folders SET updated_at = now() WHERE id = $1", [folder.id]);

@@ -55,8 +55,8 @@ function App() {
               <Route path="/chat/accounts" element={<ChatAccountsPage />} />
               <Route path="/chat/stickers" element={<ShopStickersPage />} />
               <Route path="/quotes/settings" element={<QuoteSettingsPage />} />
-              <Route path="/photos" element={<PhotoFoldersPage />} />
-              <Route path="/photos/:id" element={<PhotoFolderPage />} />
+              <Route path="/photos" element={<RequirePermission permission="photos.use"><PhotoFoldersPage /></RequirePermission>} />
+              <Route path="/photos/:id" element={<RequirePermission permission="photos.use"><PhotoFolderPage /></RequirePermission>} />
               <Route path="/site-surveys" element={<SiteSurveyListPage />} />
               <Route path="/site-surveys/:id" element={<SiteSurveyPage />} />
               <Route path="/quotes" element={<RequirePermission permission="quotes.view"><QuoteListPage /></RequirePermission>} />

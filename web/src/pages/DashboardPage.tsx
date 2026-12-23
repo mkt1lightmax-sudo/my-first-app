@@ -1,12 +1,21 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { can } from "../lib/permissions";
+import { can, isOwner } from "../lib/permissions";
 import { api } from "../lib/api";
-import { ClipboardIcon, CalculatorIcon, CalendarClockIcon, CalendarIcon, ChevronRightIcon, DocumentIcon } from "../components/icons";
+import { CameraIcon, ClipboardIcon, CalculatorIcon, CalendarClockIcon, CalendarIcon, ChevronRightIcon, DocumentIcon } from "../components/icons";
 import { typeLabelWithCategory, APPOINTMENT_TYPE_STYLES, formatJobRange, isOverdue, jobPeople, surveyFeeBadge, type Appointment } from "../lib/appointments";
 
 const actionCards = [
+  {
+    to: "/photos",
+    permission: "photos.use" as const,
+    crewOnly: true, // ช่างใช้บ่อยสุด — เจ้าของเปิดจากเมนูรูปคนมุมขวาบน
+    label: "รูปหน้างาน",
+    subtitle: "ถ่ายรูปมีเวลาและพิกัด",
+    icon: CameraIcon,
+    tone: "red" as const,
+  },
   {
     to: "/surveys/new",
     label: "แบบสำรวจ",
@@ -85,7 +94,7 @@ export default function DashboardPage() {
   const upcoming = pending ? pending.slice(0, 5) : null;
   const today = new Date().toLocaleDateString("th-TH", { weekday: "short", day: "numeric", month: "short" });
 
-  const menu = actionCards.filter((card) => !card.permission || can(staff, card.permission));
+  const menu = actionCards.filter((card) => (!card.permission || can(staff, card.permission)) && !(card.crewOnly && isOwner(staff)));
 
   const stats = [
     { key: "pending", label: "รอทำ", value: pending?.length, to: "/appointments", alert: false, color: "text-brand-navy" },

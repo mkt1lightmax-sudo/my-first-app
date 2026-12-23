@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { drawStamp, PHOTO_MAX, stampPhoto, toJpeg, type Fix } from "../../lib/siteSurvey";
-import type { Shot } from "../../lib/photoFolders";
+import { kindOf, PHOTO_KINDS, type PhotoKind, type Shot } from "../../lib/photoFolders";
 import { useBackToClose } from "../../lib/useBackToClose";
 
 type Caps = MediaTrackCapabilities & { torch?: boolean; zoom?: { min: number; max: number } };
-type Props = { customer: string; address: string; staff: string; status: string; lastUrl?: string; tag?: string; landscapeOnly?: boolean; onShot: (s: Shot) => void; onClose: () => void };
+type Props = { customer: string; address: string; staff: string; status: string; lastUrl?: string; tag?: string; kind?: PhotoKind; onKind?: (k: PhotoKind) => void; landscapeOnly?: boolean; onShot: (s: Shot) => void; onClose: () => void };
 
 const newKey = () => `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
 
 // กล้องในแอป: เห็นเวลา/ที่อยู่/พิกัดบนจอก่อนกดถ่าย รูปที่ได้เหมือนที่เห็น
-export default function StampCamera({ customer, address, staff, status, lastUrl, tag, landscapeOnly, onShot, onClose }: Props) {
+export default function StampCamera({ customer, address, staff, status, lastUrl, tag, kind, onKind, landscapeOnly, onShot, onClose }: Props) {
   useBackToClose(onClose);
   const videoRef = useRef<HTMLVideoElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
@@ -33,7 +33,7 @@ export default function StampCamera({ customer, address, staff, status, lastUrl,
     address,
     customer,
     staff,
-    tag,
+    tag: tag || kindOf(kind)?.label,
     gpsText: gps === "wait" ? "กำลังหาพิกัด…" : undefined,
   });
   const mustRotate = Boolean(landscapeOnly && ready && portrait && !error);
@@ -118,7 +118,7 @@ export default function StampCamera({ customer, address, staff, status, lastUrl,
     try {
       const fix = fixRef.current;
       const blob = await make();
-      onShot({ key: newKey(), blob, url: URL.createObjectURL(blob), at, fix });
+      onShot({ key: newKey(), blob, url: URL.createObjectURL(blob), at, fix, kind });
     } catch (e) {
       window.alert(e instanceof Error ? e.message : "ถ่ายรูปไม่สำเร็จ");
     } finally {
@@ -206,6 +206,21 @@ export default function StampCamera({ customer, address, staff, status, lastUrl,
 
       <div className="flex-shrink-0 p-3 pb-[max(1rem,env(safe-area-inset-bottom))] landscape:flex landscape:w-28 landscape:flex-col landscape:justify-center">
         <p className="mb-2 min-h-4 text-center text-xs text-white/70">{status || (gps === "off" ? "ไม่ได้เปิดตำแหน่ง (GPS)" : "")}</p>
+        {onKind && (
+          <div role="radiogroup" aria-label="ประเภทงาน" className="mb-3 flex justify-center gap-1.5 landscape:flex-col">
+            {PHOTO_KINDS.map((k) => (
+              <button
+                key={k.key}
+                role="radio"
+                aria-checked={kind === k.key}
+                onClick={() => onKind(k.key)}
+                className={`rounded-full px-3 py-1.5 text-xs landscape:px-1 ${kind === k.key ? "bg-yellow-400 font-semibold text-gray-900" : "bg-white/15 text-white"}`}
+              >
+                {k.label}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="flex items-center justify-around landscape:flex-col landscape:gap-4">
           <button onClick={onClose} aria-label="ดูรูปในโฟลเดอร์" className="h-12 w-12 overflow-hidden rounded-lg bg-white/15">
             {lastUrl && <img src={lastUrl} alt="รูปล่าสุด" className="h-full w-full object-cover" />}

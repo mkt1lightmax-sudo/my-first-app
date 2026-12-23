@@ -2,13 +2,24 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../../lib/api";
 import { useAuth } from "../../context/AuthContext";
+import { isOwner } from "../../lib/permissions";
 import { thaiDateShort } from "../../lib/siteSurvey";
-import { folderPhotoUrl, photoDay, photoTime, safeName, uploadShot, zipFolder, type FolderPhoto, type PhotoFolder, type Shot } from "../../lib/photoFolders";
+import { folderPhotoUrl, kindOf, PHOTO_KINDS, photoDay, photoTime, safeName, uploadShot, zipFolder, type FolderPhoto, type PhotoFolder, type PhotoKind, type Shot } from "../../lib/photoFolders";
 import { ImageViewer } from "../chat/ImageViewer";
 import { saveFile } from "../chat/mediaActions";
 import StampCamera from "./StampCamera";
 
 type Pending = Shot & { failed?: string };
+
+// จำประเภทงานที่เลือกล่าสุดไว้ในเครื่อง (ช่างติดตั้งไม่ต้องกดเลือกใหม่ทุกครั้ง)
+const KIND_KEY = "photo-kind";
+function savedKind(): PhotoKind {
+  try {
+    return kindOf(localStorage.getItem(KIND_KEY) as PhotoKind)?.key ?? "survey";
+  } catch {
+    return "survey";
+  }
+}
 
 export default function PhotoFolderPage() {
   const id = Number(useParams().id);
@@ -19,6 +30,8 @@ export default function PhotoFolderPage() {
   const [pending, setPending] = useState<Pending[]>([]);
   const [error, setError] = useState("");
   const [camera, setCamera] = useState(false);
+  const [kind, setKind] = useState<PhotoKind>(savedKind);
+  const [only, setOnly] = useState<PhotoKind | null>(null); // กรองดูเฉพาะประเภท
   const [viewId, setViewId] = useState<number | null>(null);
   const [edit, setEdit] = useState<{ name: string; address: string } | null>(null);
   const [zip, setZip] = useState("");
@@ -133,8 +146,20 @@ export default function PhotoFolderPage() {
   if (error) return <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>;
   if (!folder) return <p className="text-sm text-gray-500">กำลังโหลด…</p>;
 
+  function pickKind(k: PhotoKind) {
+    setKind(k);
+    try {
+      localStorage.setItem(KIND_KEY, k);
+    } catch {
+      // จำไม่ได้ก็ไม่เป็นไร
+    }
+  }
+  const kinds = PHOTO_KINDS.map((k) => ({ ...k, count: photos.filter((p) => p.kind === k.key).length })).filter((k) => k.count);
+  const filter = kinds.some((k) => k.key === only) ? only : null;
+  const visible = filter ? photos.filter((p) => p.kind === filter) : photos;
+
   const days: [string, FolderPhoto[]][] = [];
-  for (const p of photos) {
+  for (const p of visible) {
     const label = thaiDateShort(new Date(p.taken_at));
     const day = days.find((d) => d[0] === label);
     if (day) day[1].push(p);
@@ -178,9 +203,11 @@ export default function PhotoFolderPage() {
             <button type="button" onClick={saveEdit} className="rounded-lg bg-brand-navy px-4 py-2 text-sm font-medium text-white">
               บันทึก
             </button>
-            <button type="button" onClick={removeFolder} className="text-xs text-red-600 underline">
-              ลบโฟลเดอร์
-            </button>
+            {isOwner(staff) && (
+              <button type="button" onClick={removeFolder} className="text-xs text-red-600 underline">
+                ลบโฟลเดอร์
+              </button>
+            )}
           </div>
         </section>
       )}
@@ -217,6 +244,21 @@ export default function PhotoFolderPage() {
         </div>
       )}
 
+      {kinds.length > 1 && (
+        <div className="flex flex-wrap gap-1.5">
+          {[{ key: null, label: "ทั้งหมด", count: photos.length }, ...kinds].map((k) => (
+            <button
+              key={k.label}
+              type="button"
+              onClick={() => setOnly(k.key)}
+              className={`rounded-full border px-3 py-1 text-xs ${filter === k.key ? "border-brand-navy bg-brand-navy text-white" : "border-gray-200 bg-white text-gray-700"}`}
+            >
+              {k.label} {k.count}
+            </button>
+          ))}
+        </div>
+      )}
+
       {photos.length === 0 && pending.length === 0 && <p className="py-8 text-center text-sm text-gray-500">ยังไม่มีรูป</p>}
       {days.map(([label, list]) => (
         <section key={label}>
@@ -225,7 +267,8 @@ export default function PhotoFolderPage() {
           </h2>
           <div className={grid}>
             {list.map((p) => (
-              <button key={p.id} type="button" onClick={() => setViewId(p.id)} className="aspect-square overflow-hidden rounded-lg bg-gray-200">
+              <button key={p.id} type="button" onClick={() => setViewId(p.id)} className="relative aspect-square overflow-hidden rounded-lg bg-gray-200">
+                {p.kind && <span className="absolute left-1 top-1 rounded bg-black/60 px-1.5 py-0.5 text-[11px] text-white">{kindOf(p.kind)?.short}</span>}
                 <img key={net} src={folderPhotoUrl(p)} alt={`รูปเวลา ${new Date(p.taken_at).toLocaleTimeString("th-TH")}`} loading="lazy" className="h-full w-full object-cover" />
               </button>
             ))}
@@ -239,6 +282,8 @@ export default function PhotoFolderPage() {
           address={folder.address}
           staff={staff?.name || ""}
           status={status}
+          kind={kind}
+          onKind={pickKind}
           lastUrl={lastUrl || (photos[0] && folderPhotoUrl(photos[0]))}
           onShot={onShot}
           onClose={() => setCamera(false)}
@@ -246,12 +291,12 @@ export default function PhotoFolderPage() {
       )}
       {viewId !== null && (
         <ImageViewer
-          images={photos}
+          images={visible}
           startId={viewId}
           onClose={() => setViewId(null)}
           urlOf={folderPhotoUrl}
           nameOf={(p) => `${safeName(folder.name)}-${photoDay(new Date(p.taken_at))}-${photoTime(new Date(p.taken_at))}.jpg`}
-          onDelete={removePhoto}
+          onDelete={isOwner(staff) ? removePhoto : undefined}
         />
       )}
     </div>

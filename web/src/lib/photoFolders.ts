@@ -1,8 +1,17 @@
 import type { Fix } from "./siteSurvey";
 
 export type PhotoFolder = { id: number; survey_id: number | null; name: string; address: string };
-export type FolderPhoto = { id: number; taken_at: string; lat: number | null; lng: number | null; bytes: number };
-export type Shot = { key: string; blob: Blob; url: string; at: Date; fix: Fix };
+// ประเภทงาน — เลือกในกล้องก่อนถ่าย ขึ้นบนรูปด้วย (ตรงกับ KINDS ใน server/routes/photoFolders.js)
+export type PhotoKind = "survey" | "installed" | "checkin";
+export const PHOTO_KINDS: { key: PhotoKind; label: string; short: string }[] = [
+  { key: "survey", label: "สำรวจหน้างาน", short: "สำรวจ" },
+  { key: "installed", label: "ติดตั้งเสร็จ", short: "ติดตั้งเสร็จ" },
+  { key: "checkin", label: "เช็กอินเข้างาน", short: "เช็กอิน" },
+];
+export const kindOf = (k: PhotoKind | null | undefined) => PHOTO_KINDS.find((x) => x.key === k);
+
+export type FolderPhoto = { id: number; kind: PhotoKind | null; taken_at: string; lat: number | null; lng: number | null; bytes: number };
+export type Shot = { key: string; blob: Blob; url: string; at: Date; fix: Fix; kind?: PhotoKind };
 
 export const folderPhotoUrl = (p: { id: number }) => `/api/photo-folders/photo/${p.id}`;
 
@@ -13,6 +22,7 @@ export const safeName = (s: string) => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "
 
 export async function uploadShot(folderId: number, s: Shot): Promise<FolderPhoto> {
   const q = new URLSearchParams({ key: s.key, at: s.at.toISOString() });
+  if (s.kind) q.set("kind", s.kind);
   if (s.fix) {
     q.set("lat", String(s.fix.lat));
     q.set("lng", String(s.fix.lng));
@@ -28,7 +38,7 @@ export async function uploadShot(folderId: number, s: Shot): Promise<FolderPhoto
   return data.photo;
 }
 
-// รวมรูปทั้งโฟลเดอร์เป็น ZIP: ชื่อลูกค้า/2569-12-22/123005.jpg
+// รวมรูปทั้งโฟลเดอร์เป็น ZIP: ชื่อลูกค้า/2569-12-22/123005-ติดตั้งเสร็จ.jpg
 export async function zipFolder(name: string, photos: FolderPhoto[], onProgress: (done: number) => void): Promise<File> {
   const { zipSync } = await import("fflate");
   const files: Record<string, Uint8Array> = {};
@@ -38,7 +48,7 @@ export async function zipFolder(name: string, photos: FolderPhoto[], onProgress:
     const res = await fetch(folderPhotoUrl(p), { credentials: "include" });
     if (!res.ok) throw new Error("โหลดรูปไม่ครบ ลองใหม่อีกครั้ง");
     const d = new Date(p.taken_at);
-    const base = `${root}/${photoDay(d)}/${photoTime(d)}`;
+    const base = `${root}/${photoDay(d)}/${photoTime(d)}${p.kind ? `-${kindOf(p.kind)?.short}` : ""}`;
     let path = `${base}.jpg`;
     for (let i = 2; path in files; i++) path = `${base}-${i}.jpg`;
     files[path] = new Uint8Array(await res.arrayBuffer());
