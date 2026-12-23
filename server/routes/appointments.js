@@ -7,13 +7,35 @@ const location = require("../lib/location");
 
 const router = express.Router();
 
+// ทุกคนที่ไปงานนี้: คนแรก (assigned_staff_id) + ผู้สำรวจที่ไปด้วยกัน (co_staff_ids)
+const jobStaffIds = (a) => [a.assigned_staff_id, ...(a.co_staff_ids || [])].filter(Boolean).map(Number);
+// งานของฉันไหม (รวมงานของคนที่ฉันรับฝากวันนี้)
+const isMyJob = (staff, a) => jobStaffIds(a).some((id) => [staff.id, ...(staff.coveringIds || [])].includes(id));
+
+// ไปด้วยกันได้เฉพาะงานสำรวจ — ตัดคนซ้ำ คนแรก และคนที่ไม่มีในระบบออก
+async function cleanCoStaff(ids, type, mainId) {
+  if (type !== "site_survey" || !mainId || !Array.isArray(ids)) return [];
+  const want = [...new Set(ids.map(Number))].filter((n) => Number.isInteger(n) && n > 0 && n < 2 ** 31 && n !== Number(mainId)).slice(0, 5);
+  if (!want.length) return [];
+  const found = (await query("SELECT id FROM staff WHERE id = ANY($1::int[])", [want])).rows.map((r) => r.id);
+  return want.filter((n) => found.includes(n));
+}
+
+// ชื่อผู้สำรวจที่ไปด้วยกัน (เรียงตามที่เลือก) + คนที่รับฝากงานถ้าหยุดวันนั้น
+const CO_STAFF_SQL = `COALESCE((
+              SELECT json_agg(json_build_object('id', cs2.id, 'name', cs2.name, 'cover_name', cc.name) ORDER BY array_position(a.co_staff_ids, cs2.id))
+              FROM staff cs2
+              LEFT JOIN staff_time_off ct ON ct.staff_id = cs2.id AND ct.off_date = (a.scheduled_start AT TIME ZONE 'Asia/Bangkok')::date
+              LEFT JOIN staff cc ON cc.id = ct.cover_staff_id
+              WHERE cs2.id = ANY(a.co_staff_ids)), '[]'::json) AS co_staff`;
+
 // งาน (ที่ไม่ยกเลิก) และวันหยุดของช่างคนนี้ ในช่วงวันที่กำหนด — ใช้เช็กคิวสำรวจ
 async function loadBusy(staffIds, fromDate, toDate, excludeId = null) {
   if (!staffIds.length) return { appts: [], offs: [] };
   const appts = await query(
-    `SELECT id, type, customer_name, scheduled_start, scheduled_end, assigned_staff_id
+    `SELECT id, type, customer_name, scheduled_start, scheduled_end, assigned_staff_id, co_staff_ids
      FROM appointments
-     WHERE assigned_staff_id = ANY($1) AND status <> 'cancelled'
+     WHERE (assigned_staff_id = ANY($1) OR co_staff_ids && $1::int[]) AND status <> 'cancelled'
        AND scheduled_end > ($2::date - 1)::timestamptz AND scheduled_start < ($3::date + 2)::timestamptz
        AND ($4::int IS NULL OR id <> $4)`,
     [staffIds, fromDate, toDate, excludeId]
@@ -38,10 +60,16 @@ async function checkSurveyBooking(staff, appt, { override, excludeId }) {
   }
   if (!appt.assigned_staff_id) return "กรุณาเลือกช่างสำรวจ";
   const day = slots.bangkokDate(appt.scheduled_start);
-  const staffId = Number(appt.assigned_staff_id);
-  const { appts, offs } = await loadBusy([staffId], day, day, excludeId);
-  const reason = slots.conflictReason(slots.surveyWindow(appt.scheduled_start, appt.scheduled_end), appts, offs);
-  return reason ? `ช่างไม่ว่างช่วงนี้ (${reason}) — เลือกช่องเวลาอื่น` : null;
+  const ids = jobStaffIds(appt);
+  const { appts, offs } = await loadBusy(ids, day, day, excludeId);
+  const window = slots.surveyWindow(appt.scheduled_start, appt.scheduled_end);
+  for (const id of ids) {
+    const reason = slots.conflictReason(window, appts.filter((a) => jobStaffIds(a).includes(id)), offs.filter((o) => o.staff_id === id));
+    if (!reason) continue;
+    const name = ids.length > 1 ? (await query("SELECT name FROM staff WHERE id = $1", [id])).rows[0]?.name : "";
+    return `${name || "ช่าง"}ไม่ว่างช่วงนี้ (${reason}) — เลือกช่องเวลาอื่น`;
+  }
+  return null;
 }
 
 // ช่องคิวสำรวจของวันนั้น: แต่ละช่องบอกว่าช่างคนไหนว่าง / ไม่ว่างเพราะอะไร
@@ -61,7 +89,7 @@ router.get("/survey-slots", requireAuth, async (req, res) => {
     for (const s of surveyors) {
       const reason = slots.conflictReason(
         window,
-        appts.filter((a) => a.assigned_staff_id === s.id),
+        appts.filter((a) => jobStaffIds(a).includes(s.id)),
         offs.filter((o) => o.staff_id === s.id)
       );
       if (reason) busy.push({ id: s.id, name: s.name, reason });
@@ -91,6 +119,7 @@ const EDITABLE_FIELDS = [
   "scheduled_start",
   "scheduled_end",
   "assigned_staff_id",
+  "co_staff_ids",
   "status",
   "notes",
   // ค่าสำรวจ (เปลี่ยนได้เฉพาะคนที่มีสิทธิ์ appointments.fee)
@@ -153,9 +182,10 @@ async function advanceCustomerStatus(appointment, staffId) {
   ]);
 }
 
-// สร้างแจ้งเตือนให้พนักงานที่ถูกมอบหมายงาน (ไม่แจ้งเตือนตัวเองถ้ามอบหมายให้ตัวเอง)
-async function notifyAssignment(appointment, actingStaffId) {
-  if (!appointment.assigned_staff_id || appointment.assigned_staff_id === actingStaffId) return;
+// สร้างแจ้งเตือนให้พนักงานที่ถูกมอบหมายงาน (ไม่แจ้งเตือนตัวเอง และคนที่อยู่ในงานนี้อยู่แล้ว)
+async function notifyAssignment(appointment, actingStaffId, alreadyIds = []) {
+  const to = jobStaffIds(appointment).filter((id) => id !== actingStaffId && !alreadyIds.includes(id));
+  if (!to.length) return;
 
   const typeLabel =
     (TYPE_LABELS[appointment.type] ?? appointment.type) +
@@ -166,8 +196,8 @@ async function notifyAssignment(appointment, actingStaffId) {
   });
   const message = `คุณได้รับมอบหมายงาน${typeLabel}: ${appointment.customer_name} วันที่ ${date}`;
 
-  await query("INSERT INTO notifications (staff_id, type, message, appointment_id) VALUES ($1, $2, $3, $4)", [
-    appointment.assigned_staff_id,
+  await query("INSERT INTO notifications (staff_id, type, message, appointment_id) SELECT unnest($1::int[]), $2, $3, $4", [
+    to,
     "appointment_assigned",
     message,
     appointment.id,
@@ -197,14 +227,15 @@ router.post("/", requireAuth, requirePermission("appointments.create"), async (r
   const hoursError = slots.workHoursError(scheduled_start, scheduled_end);
   if (hoursError) return res.status(400).json({ ok: false, error: hoursError });
 
+  req.body.co_staff_ids = await cleanCoStaff(req.body.co_staff_ids, req.body.type, req.body.assigned_staff_id);
   const slotError = await checkSurveyBooking(req.staff, { ...req.body, status: req.body.status ?? "scheduled" }, { override: req.body.override });
   if (slotError) return res.status(409).json({ ok: false, error: slotError });
 
   const result = await query(
     `INSERT INTO appointments (
        type, survey_id, customer_name, customer_phone, customer_address,
-       scheduled_start, scheduled_end, assigned_staff_id, status, notes, created_by, map_url, latitude, longitude, category
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+       scheduled_start, scheduled_end, assigned_staff_id, status, notes, created_by, map_url, latitude, longitude, category, co_staff_ids
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
      RETURNING *`,
     [
       req.body.type,
@@ -222,6 +253,7 @@ router.post("/", requireAuth, requirePermission("appointments.create"), async (r
       Number.isFinite(Number(req.body.latitude)) && req.body.latitude !== null && req.body.latitude !== undefined ? Number(req.body.latitude) : null,
       Number.isFinite(Number(req.body.longitude)) && req.body.longitude !== null && req.body.longitude !== undefined ? Number(req.body.longitude) : null,
       cleanCategory(req.body.category),
+      req.body.co_staff_ids,
     ]
   );
 
@@ -269,7 +301,7 @@ router.get("/", requireAuth, async (req, res) => {
   }
   if (req.query.assigned_staff_id) {
     params.push(req.query.assigned_staff_id);
-    conditions.push(`a.assigned_staff_id = $${params.length}`);
+    conditions.push(`(a.assigned_staff_id = $${params.length} OR $${params.length}::int = ANY(a.co_staff_ids))`);
   }
   if (req.query.status) {
     params.push(req.query.status);
@@ -279,6 +311,7 @@ router.get("/", requireAuth, async (req, res) => {
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
   const result = await query(
     `SELECT a.*, s.name AS assigned_staff_name, s.role AS assigned_staff_role,
+            ${CO_STAFF_SQL},
             sv.customer_code, cs.name AS sales_name, fp.name AS survey_fee_paid_by_name,
             sv.latitude AS survey_latitude, sv.longitude AS survey_longitude, sv.map_url AS survey_map_url,
             cv.name AS cover_name, cb.name AS closed_by_name
@@ -301,6 +334,7 @@ router.get("/", requireAuth, async (req, res) => {
 router.get("/:id", requireAuth, async (req, res) => {
   const result = await query(
     `SELECT a.*, s.name AS assigned_staff_name, s.role AS assigned_staff_role,
+            ${CO_STAFF_SQL},
             sv.customer_code, cs.name AS sales_name, fp.name AS survey_fee_paid_by_name,
             sv.latitude AS survey_latitude, sv.longitude AS survey_longitude, sv.map_url AS survey_map_url,
             cv.name AS cover_name, cb.name AS closed_by_name
@@ -322,17 +356,17 @@ router.get("/:id", requireAuth, async (req, res) => {
   const a = result.rows[0];
   const canUpdateLocation = a.survey_id
     ? await location.canUpdateSurveyLocation(req.staff, a.survey_id)
-    : can(req.staff, "location.update") || [req.staff.id, ...(req.staff.coveringIds || [])].includes(a.assigned_staff_id);
+    : can(req.staff, "location.update") || isMyJob(req.staff, a);
   res.json({ ok: true, appointment: a, canUpdateLocation });
 });
 
 // อัปเดตตำแหน่งหน้างาน — ผูกกับลูกค้า = อัปเดตที่ลูกค้า (ทุกนัดของลูกค้าใช้ตำแหน่งเดียวกัน)
 router.put("/:id/location", requireAuth, async (req, res) => {
-  const a = (await query("SELECT id, survey_id, assigned_staff_id FROM appointments WHERE id = $1", [req.params.id])).rows[0];
+  const a = (await query("SELECT id, survey_id, assigned_staff_id, co_staff_ids FROM appointments WHERE id = $1", [req.params.id])).rows[0];
   if (!a) return res.status(404).json({ ok: false, error: "appointment not found" });
   const allowed = a.survey_id
     ? await location.canUpdateSurveyLocation(req.staff, a.survey_id)
-    : can(req.staff, "location.update") || [req.staff.id, ...(req.staff.coveringIds || [])].includes(a.assigned_staff_id);
+    : can(req.staff, "location.update") || isMyJob(req.staff, a);
   if (!allowed) return res.status(403).json({ ok: false, error: "อัปเดตตำแหน่งได้เฉพาะแอดมิน หรือช่างที่ได้รับมอบหมายงานนี้" });
   const p = location.parseLatLng(req.body);
   if (!p) return res.status(400).json({ ok: false, error: "พิกัดไม่ถูกต้อง" });
@@ -347,9 +381,9 @@ router.put("/:id/location", requireAuth, async (req, res) => {
 router.post("/:id/close", requireAuth, async (req, res) => {
   const status = req.body?.status;
   if (!["completed", "cancelled"].includes(status)) return res.status(400).json({ ok: false, error: "สถานะไม่ถูกต้อง" });
-  const a = (await query("SELECT id, assigned_staff_id, status FROM appointments WHERE id = $1", [req.params.id])).rows[0];
+  const a = (await query("SELECT id, assigned_staff_id, co_staff_ids, status FROM appointments WHERE id = $1", [req.params.id])).rows[0];
   if (!a) return res.status(404).json({ ok: false, error: "appointment not found" });
-  const mine = [req.staff.id, ...(req.staff.coveringIds || [])].includes(a.assigned_staff_id);
+  const mine = isMyJob(req.staff, a);
   const isManager = can(req.staff, "appointments.editAny");
   // ยกเลิกงาน = เรื่องของธุรกิจ ให้เฉพาะเจ้าของ / แอดมิน / ผู้ช่วยแอดมิน — คนทำงานกด "เสร็จสิ้น" ได้อย่างเดียว
   if (status === "cancelled" && !isManager) {
@@ -373,13 +407,14 @@ router.patch("/:id", requireAuth, async (req, res) => {
 
   // ผู้สำรวจ/ช่างติดตั้ง แก้ได้เฉพาะงานที่มอบหมายให้ตัวเอง และย้ายงานไปให้คนอื่นไม่ได้
   if (!can(req.staff, "appointments.editAny")) {
-    const ownJob = can(req.staff, "appointments.editOwn") && existing.rows[0].assigned_staff_id === req.staff.id;
+    const ownJob = can(req.staff, "appointments.editOwn") && jobStaffIds(existing.rows[0]).includes(req.staff.id);
     if (!ownJob) {
       return res.status(403).json({ ok: false, error: "คุณไม่มีสิทธิ์แก้งานนี้" });
     }
-    if ("assigned_staff_id" in req.body && Number(req.body.assigned_staff_id) !== req.staff.id) {
+    if ("assigned_staff_id" in req.body && Number(req.body.assigned_staff_id) !== existing.rows[0].assigned_staff_id) {
       return res.status(403).json({ ok: false, error: "คุณย้ายงานไปให้คนอื่นไม่ได้" });
     }
+    delete req.body.co_staff_ids;
   }
 
   // ค่าสำรวจ: เปลี่ยนได้เฉพาะแอดมิน / ผู้ช่วยแอดมิน / เซล — คนอื่นส่งมาก็ไม่สนใจค่าที่ไม่เปลี่ยน
@@ -396,10 +431,16 @@ router.patch("/:id", requireAuth, async (req, res) => {
     req.body.map_url = /^https?:\/\//i.test(t) ? t : null;
   }
 
+  // ผู้สำรวจที่ไปด้วยกัน: จัดให้ตรงกับประเภทงานและคนแรกเสมอ (เปลี่ยนเป็นงานอื่น = ล้าง)
+  if (["co_staff_ids", "assigned_staff_id", "type"].some((f) => f in req.body)) {
+    const m = { ...existing.rows[0], ...req.body };
+    req.body.co_staff_ids = await cleanCoStaff(m.co_staff_ids, m.type, m.assigned_staff_id);
+  }
+
   // เปลี่ยนเวลา / ช่าง / ประเภท / เปิดงานที่ยกเลิกกลับมา → เช็กคิวสำรวจใหม่
   // (เทียบเวลาระดับนาที เพราะฟอร์มส่งมาแค่ระดับนาที)
   const norm = (f, v) => (v == null || v === "" ? "" : f.startsWith("scheduled") ? String(Math.floor(new Date(v).getTime() / 60000)) : String(v));
-  const scheduleChanged = ["type", "scheduled_start", "scheduled_end", "assigned_staff_id", "status"].some(
+  const scheduleChanged = ["type", "scheduled_start", "scheduled_end", "assigned_staff_id", "co_staff_ids", "status"].some(
     (f) => f in req.body && norm(f, req.body[f]) !== norm(f, existing.rows[0][f])
   );
   // เปลี่ยนเวลา → ต้องอยู่ในเวลาทำงาน 08:00–18:00
@@ -444,9 +485,7 @@ router.patch("/:id", requireAuth, async (req, res) => {
 
   const updated = result.rows[0];
   await advanceCustomerStatus(updated, req.staff.id);
-  if (updated.assigned_staff_id !== existing.rows[0].assigned_staff_id) {
-    await notifyAssignment(updated, req.staff.id);
-  }
+  await notifyAssignment(updated, req.staff.id, jobStaffIds(existing.rows[0]));
 
   res.json({ ok: true, appointment: updated });
 });

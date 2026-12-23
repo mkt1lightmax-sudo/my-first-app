@@ -61,7 +61,7 @@ function scopeSql(staff, params) {
   params.push(myIds(staff));
   const i = params.length;
   if (can(staff, "quotes.create")) return `q.created_by = ANY($${i})`;
-  return `q.survey_id IN (SELECT survey_id FROM appointments WHERE type = 'site_survey' AND assigned_staff_id = ANY($${i}) AND survey_id IS NOT NULL)`;
+  return `q.survey_id IN (SELECT survey_id FROM appointments WHERE type = 'site_survey' AND (assigned_staff_id = ANY($${i}) OR co_staff_ids && $${i}::int[]) AND survey_id IS NOT NULL)`;
 }
 
 // แก้ใบได้ไหม: คนแก้ราคาได้แก้ทุกใบ, เซลแก้ใบตัวเอง
@@ -284,7 +284,7 @@ router.get("/customers", requireAuth, async (req, res) => {
   const r = await query(
     `SELECT s.id, s.customer_code, s.customer_name, s.customer_phone, s.customer_address, s.pp_ref, s.status,
             (s.created_by = ANY($1) OR s.sales_staff_id = ANY($1)
-              OR EXISTS (SELECT 1 FROM appointments a WHERE a.survey_id = s.id AND a.assigned_staff_id = ANY($1))) AS mine,
+              OR EXISTS (SELECT 1 FROM appointments a WHERE a.survey_id = s.id AND (a.assigned_staff_id = ANY($1) OR a.co_staff_ids && $1::int[]))) AS mine,
             (SELECT COUNT(*)::int FROM quotes q WHERE q.survey_id = s.id) AS quotes
      FROM surveys s WHERE ${where}
      ORDER BY mine DESC, s.updated_at DESC NULLS LAST, s.id DESC LIMIT 30`,

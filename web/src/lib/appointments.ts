@@ -55,6 +55,7 @@ export type Appointment = {
   scheduled_end: string;
   assigned_staff_id: number | null;
   assigned_staff_name: string | null;
+  co_staff?: { id: number; name: string; cover_name: string | null }[]; // ผู้สำรวจที่ไปด้วยกัน (นอกจากคนแรก)
   status: AppointmentStatus;
   notes: string | null;
 };
@@ -112,11 +113,17 @@ export const ASSIGNEE_LABELS: Record<AppointmentType, string> = {
   installation: "ช่าง",
 };
 
-// บรรทัด "เซล: X · ผู้สำรวจ: Y" ของงาน
+// งานนี้มีคนนี้ไปด้วยไหม (คนแรก หรือผู้สำรวจที่ไปด้วยกัน)
+export function isAssignedTo(a: Appointment, staffId: number | undefined) {
+  return staffId != null && (a.assigned_staff_id === staffId || Boolean(a.co_staff?.some((s) => s.id === staffId)));
+}
+
+// บรรทัด "เซล: X · ผู้สำรวจ: Y, Z" ของงาน
 export function jobPeople(a: Appointment) {
   const parts: string[] = [];
   if (a.sales_name) parts.push(`เซล: ${a.sales_name}`);
-  parts.push(`${ASSIGNEE_LABELS[a.type]}: ${a.assigned_staff_name || "ยังไม่ระบุ"}${a.cover_name ? ` (หยุด — แทนโดย ${a.cover_name})` : ""}`);
+  const people = [{ name: a.assigned_staff_name || "ยังไม่ระบุ", cover_name: a.cover_name }, ...(a.co_staff ?? [])];
+  parts.push(`${ASSIGNEE_LABELS[a.type]}: ${people.map((p) => p.name + (p.cover_name ? ` (หยุด — แทนโดย ${p.cover_name})` : "")).join(", ")}`);
   return parts.join(" · ");
 }
 

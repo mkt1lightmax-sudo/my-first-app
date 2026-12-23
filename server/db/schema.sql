@@ -462,3 +462,6 @@ CREATE INDEX IF NOT EXISTS idx_chat_conversations_deposit ON chat_conversations(
 
 -- ใบเสนอราคาร่างที่ข้อมูลยังไม่ครบ — ยังไม่มีเลขที่ใบ (doc_no ว่าง) ออกเลขตอนกรอกครบ
 ALTER TABLE quotes ALTER COLUMN doc_no DROP NOT NULL;
+
+-- ผู้สำรวจที่ไปด้วยกัน (นอกจากคนแรกใน assigned_staff_id) — ใช้เฉพาะงานสำรวจ
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS co_staff_ids INTEGER[] NOT NULL DEFAULT '{}';

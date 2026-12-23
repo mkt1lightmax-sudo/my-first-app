@@ -6,6 +6,7 @@ import {
   APPOINTMENT_TYPE_LABELS,
   APPOINTMENT_STATUSES,
   APPOINTMENT_STATUS_LABELS,
+  isAssignedTo,
   type AppointmentType,
   type AppointmentStatus,
   type Appointment,
@@ -79,7 +80,7 @@ export default function AppointmentFormPage() {
   const [canUpdateLocation, setCanUpdateLocation] = useState(false);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
-  const [assignedStaffId, setAssignedStaffId] = useState("");
+  const [staffIds, setStaffIds] = useState<string[]>([]); // คนแรก = ผู้รับผิดชอบหลัก ที่เหลือไปด้วยกัน (เฉพาะงานสำรวจ)
   const [status, setStatus] = useState<AppointmentStatus>("scheduled");
   // ปิดงาน: ข้อมูลงานที่โหลดมา (เวลาเริ่ม / ใครปิด)
   const [loaded, setLoaded] = useState<Appointment | null>(null);
@@ -140,8 +141,8 @@ export default function AppointmentFormPage() {
       if (la != null && lo != null) setPin({ lat: Number(la), lng: Number(lo) });
       setStart(toLocalInputValue(a.scheduled_start));
       setEnd(toLocalInputValue(a.scheduled_end));
-      setAssignedStaffId(a.assigned_staff_id ? String(a.assigned_staff_id) : "");
-      setLoadedAssignedId(a.assigned_staff_id ?? null);
+      setStaffIds(a.assigned_staff_id ? [a.assigned_staff_id, ...(a.co_staff ?? []).map((s) => s.id)].map(String) : []);
+      setLoadedAssignedId(isAssignedTo(a, staff?.id) ? staff!.id : a.assigned_staff_id ?? null);
       setStatus(a.status);
       setLoaded(a);
       setNotes(a.notes ?? "");
@@ -181,12 +182,12 @@ export default function AppointmentFormPage() {
     if (!customerName.trim()) missing.push("ชื่อลูกค้า");
     if (!/^0\d{8,9}$/.test(customerPhone.replace(/[\s-]/g, ""))) missing.push("เบอร์โทร (9–10 หลัก)");
     if (!customerAddress.trim() && !mapUrl.trim()) missing.push("ที่อยู่ หรือ ลิงก์แผนที่");
-    if (!useSlots && !assignedStaffId) missing.push("ผู้รับผิดชอบ");
+    if (!useSlots && !staffIds.length) missing.push("ผู้รับผิดชอบ");
     if (missing.length) {
       setError(`กรุณากรอก: ${missing.join(", ")}`);
       return;
     }
-    if (useSlots && (!start || !assignedStaffId)) {
+    if (useSlots && (!start || !staffIds.length)) {
       setError("กรุณาเลือกช่องเวลาและช่างสำรวจ");
       return;
     }
@@ -213,7 +214,8 @@ export default function AppointmentFormPage() {
         ...(isEditing ? {} : { latitude: pin?.lat, longitude: pin?.lng }),
         scheduled_start: new Date(start).toISOString(),
         scheduled_end: new Date(end).toISOString(),
-        assigned_staff_id: assignedStaffId ? Number(assignedStaffId) : undefined,
+        assigned_staff_id: staffIds.length ? Number(staffIds[0]) : undefined,
+        co_staff_ids: type === "site_survey" ? staffIds.slice(1).map(Number) : [],
         status: isEditing ? status : undefined,
         notes: notes || undefined,
         override: type === "site_survey" && overrideMode ? true : undefined,
@@ -282,7 +284,7 @@ export default function AppointmentFormPage() {
 
       {/* ปิดงาน: ถึงวันงานแล้ว → ทำเสร็จกดปิดงาน (เจ้าของ / แอดมิน / ผู้ช่วยแอดมิน / เจ้าของงาน), ยกเลิกเฉพาะเจ้าของและแอดมิน */}
       {loaded && loaded.status === "scheduled" && new Date(loaded.scheduled_start).getTime() <= Date.now() &&
-        (can(staff, "appointments.editAny") || loaded.assigned_staff_id === staff?.id) && (
+        (can(staff, "appointments.editAny") || isAssignedTo(loaded, staff?.id)) && (
           <div className="mb-4 rounded-2xl border border-[#F0D9C2] bg-[#FBEFE3] p-4">
             <p className="mb-3 text-sm text-[#9A5B23]">
               {new Date(loaded.scheduled_end).getTime() < Date.now() ? "งานนี้เลยเวลาแล้ว ยังไม่ได้ปิดงาน" : "งานนี้ถึงวันแล้ว"} — ทำเสร็จแล้วกดปิดงาน
@@ -494,12 +496,18 @@ export default function AppointmentFormPage() {
               setEnd("");
             }}
             selectedStart={start ? new Date(start).toISOString() : ""}
-            selectedStaffId={assignedStaffId}
+            selectedStaffIds={staffIds}
             excludeId={id}
             onPick={(slot, staffId) => {
               setStart(toLocalInputValue(slot.start));
               setEnd(toLocalInputValue(slot.end));
-              setAssignedStaffId(String(staffId));
+              // เวลาเดิม: แตะเพิ่ม/เอาออก — เวลาใหม่: เริ่มเลือกใหม่จากคนที่แตะ
+              const pickedId = String(staffId);
+              const sameSlot = Boolean(start) && new Date(start).getTime() === new Date(slot.start).getTime();
+              setStaffIds((prev) => {
+                const kept = sameSlot ? prev.filter((x) => slot.free.some((s) => String(s.id) === x)) : [];
+                return kept.includes(pickedId) ? kept.filter((x) => x !== pickedId) : [...kept, pickedId];
+              });
             }}
           />
         )}
@@ -516,8 +524,8 @@ export default function AppointmentFormPage() {
         <div>
           <label className={labelClass}>มอบหมายให้ *</label>
           <select
-            value={assignedStaffId}
-            onChange={(e) => setAssignedStaffId(e.target.value)}
+            value={staffIds[0] ?? ""}
+            onChange={(e) => setStaffIds((prev) => (e.target.value ? [e.target.value, ...prev.slice(1).filter((x) => x !== e.target.value)] : []))}
             disabled={!can(staff, "appointments.editAny")}
             className={inputClass}
           >
@@ -528,6 +536,35 @@ export default function AppointmentFormPage() {
               </option>
             ))}
           </select>
+          {type === "site_survey" && staffIds.length > 0 && can(staff, "appointments.editAny") && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {staffIds.slice(1).map((sid) => (
+                <button
+                  key={sid}
+                  type="button"
+                  onClick={() => setStaffIds((prev) => prev.filter((x) => x !== sid))}
+                  className="rounded-full border border-brand-navy bg-brand-navy px-3 py-1 text-sm text-white"
+                >
+                  {staffList.find((s) => String(s.id) === sid)?.name ?? "-"} ✕
+                </button>
+              ))}
+              <select
+                aria-label="เพิ่มคนที่ไปด้วยกัน"
+                value=""
+                onChange={(e) => e.target.value && setStaffIds((prev) => [...prev, e.target.value])}
+                className="rounded-full border border-dashed border-gray-300 bg-white px-3 py-1 text-sm text-gray-500"
+              >
+                <option value="">+ ไปด้วยกันอีกคน</option>
+                {staffList
+                  .filter((s) => !staffIds.includes(String(s.id)))
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          )}
         </div>
         )}
 

@@ -5,6 +5,7 @@ import {
   APPOINTMENT_TYPES,
   APPOINTMENT_TYPE_LABELS,
   APPOINTMENT_TYPE_STYLES,
+  isAssignedTo,
   jobPeople,
   surveyFeeBadge,
   APPOINTMENT_STATUS_LABELS,
@@ -27,7 +28,7 @@ type Tab = "upcoming" | "overdue" | "done";
 export default function AppointmentsListPage() {
   const { staff } = useAuth();
   // ปิดงานได้: แอดมิน / ผู้ช่วยแอดมิน / เจ้าของ หรือคนที่ได้รับมอบหมายงานนั้น
-  const canCloseJob = (a: Appointment) => can(staff, "appointments.editAny") || a.assigned_staff_id === staff?.id;
+  const canCloseJob = (a: Appointment) => can(staff, "appointments.editAny") || isAssignedTo(a, staff?.id);
   const [appointments, setAppointments] = useState<Appointment[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("upcoming");
@@ -47,7 +48,7 @@ export default function AppointmentsListPage() {
   // แยกแท็บ + กรอง + เรียง
   const { counts, groups } = useMemo(() => {
     const now = Date.now();
-    const all = (appointments ?? []).filter((a) => (!type || a.type === type) && (!category || (a.category || DEFAULT_CATEGORY) === category) && (!mine || a.assigned_staff_id === staff?.id));
+    const all = (appointments ?? []).filter((a) => (!type || a.type === type) && (!category || (a.category || DEFAULT_CATEGORY) === category) && (!mine || isAssignedTo(a, staff?.id)));
     const byTab: Record<Tab, Appointment[]> = {
       upcoming: all.filter((a) => a.status === "scheduled" && !isOverdue(a, now)).sort((a, b) => a.scheduled_start.localeCompare(b.scheduled_start)),
       overdue: all.filter((a) => isOverdue(a, now)).sort((a, b) => a.scheduled_start.localeCompare(b.scheduled_start)),
@@ -188,7 +189,7 @@ export default function AppointmentsListPage() {
                             {APPOINTMENT_STATUS_LABELS[a.status]}
                           </span>
                         )}
-                        {a.assigned_staff_id === staff?.id && (
+                        {isAssignedTo(a, staff?.id) && (
                           <span className="rounded-full bg-brand-navy px-2 py-0.5 text-[11px] font-medium text-white">งานของคุณ</span>
                         )}
                       </div>

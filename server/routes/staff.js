@@ -116,6 +116,7 @@ router.delete("/:id", requireAuth, requirePermission("staff.manage"), async (req
   }
 
   await query("DELETE FROM staff WHERE id = $1", [req.params.id]);
+  await query("UPDATE appointments SET co_staff_ids = array_remove(co_staff_ids, $1::int) WHERE $1::int = ANY(co_staff_ids)", [req.params.id]);
   res.json({ ok: true });
 });
 
