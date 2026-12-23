@@ -1,8 +1,9 @@
 // ที่เก็บรูปงานสำรวจ — Vercel Blob แบบ private (ดูได้ผ่านแอปเท่านั้น)
-// ยังไม่ได้ต่อ Blob (ไม่มี BLOB_READ_WRITE_TOKEN) → เก็บในฐานข้อมูลแทน ใช้ทดสอบในเครื่อง
+// ต่อ Blob แล้ว Vercel ใส่ BLOB_STORE_ID ให้เอง (SDK ยืนยันตัวตนผ่าน OIDC ไม่ต้องมี token ถาวร)
+// ยังไม่ได้ต่อ Blob → เก็บในฐานข้อมูลแทน ใช้ทดสอบในเครื่อง
 const { query } = require("../db/pool");
 
-const useBlob = () => Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+const useBlob = () => Boolean(process.env.BLOB_STORE_ID || process.env.BLOB_READ_WRITE_TOKEN);
 
 async function save(pathname, buf, contentType) {
   if (useBlob()) {
@@ -19,7 +20,10 @@ async function save(pathname, buf, contentType) {
 async function read(pathname) {
   if (useBlob()) {
     const { get } = require("@vercel/blob");
-    const r = await get(pathname, { access: "private" }).catch(() => null);
+    const r = await get(pathname, { access: "private" }).catch((e) => {
+      console.error("blob read failed:", e.message);
+      return null;
+    });
     if (r) return { type: r.blob?.contentType || "image/jpeg", body: r.stream };
     // รูปที่ถ่ายก่อนต่อ Blob ยังอยู่ในฐานข้อมูล
   }
