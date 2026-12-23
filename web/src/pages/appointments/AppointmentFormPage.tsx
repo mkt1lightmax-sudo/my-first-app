@@ -29,7 +29,7 @@ type SurveyOption = {
   longitude: number | null;
 };
 
-const SLOT_TIMES = ["09:00", "10:00", "11:00", "13:00", "14:00", "15:00"];
+const SLOT_TIMES = ["09:00", "11:00", "13:00", "15:00"];
 
 // งานสำรวจที่ตรงช่องคิวมาตรฐาน (เริ่มตามช่อง และยาว 2 ชม.)
 function isStandardSurvey(startIso: string, endIso: string) {
