@@ -4,12 +4,12 @@ import type { Shot } from "../../lib/photoFolders";
 import { useBackToClose } from "../../lib/useBackToClose";
 
 type Caps = MediaTrackCapabilities & { torch?: boolean; zoom?: { min: number; max: number } };
-type Props = { customer: string; address: string; staff: string; status: string; lastUrl?: string; onShot: (s: Shot) => void; onClose: () => void };
+type Props = { customer: string; address: string; staff: string; status: string; lastUrl?: string; tag?: string; landscapeOnly?: boolean; onShot: (s: Shot) => void; onClose: () => void };
 
 const newKey = () => `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
 
 // กล้องในแอป: เห็นเวลา/ที่อยู่/พิกัดบนจอก่อนกดถ่าย รูปที่ได้เหมือนที่เห็น
-export default function StampCamera({ customer, address, staff, status, lastUrl, onShot, onClose }: Props) {
+export default function StampCamera({ customer, address, staff, status, lastUrl, tag, landscapeOnly, onShot, onClose }: Props) {
   useBackToClose(onClose);
   const videoRef = useRef<HTMLVideoElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
@@ -19,6 +19,7 @@ export default function StampCamera({ customer, address, staff, status, lastUrl,
   const [facing, setFacing] = useState<"environment" | "user">("environment");
   const [restart, setRestart] = useState(0);
   const [ready, setReady] = useState(false);
+  const [portrait, setPortrait] = useState(false); // ภาพจากกล้องเป็นแนวตั้ง
   const [error, setError] = useState("");
   const [torch, setTorch] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -32,8 +33,10 @@ export default function StampCamera({ customer, address, staff, status, lastUrl,
     address,
     customer,
     staff,
+    tag,
     gpsText: gps === "wait" ? "กำลังหาพิกัด…" : undefined,
   });
+  const mustRotate = Boolean(landscapeOnly && ready && portrait && !error);
   const track = () => (videoRef.current?.srcObject as MediaStream | null)?.getVideoTracks()[0];
 
   useEffect(() => {
@@ -99,6 +102,7 @@ export default function StampCamera({ customer, address, staff, status, lastUrl,
       const v = videoRef.current;
       const c = overlayRef.current;
       if (!v?.videoWidth || !c) return;
+      setPortrait(v.videoHeight > v.videoWidth);
       const k = Math.min(1, PHOTO_MAX / Math.max(v.videoWidth, v.videoHeight));
       c.width = Math.round(v.videoWidth * k);
       c.height = Math.round(v.videoHeight * k);
@@ -124,7 +128,7 @@ export default function StampCamera({ customer, address, staff, status, lastUrl,
 
   function shoot() {
     const v = videoRef.current;
-    if (!v?.videoWidth || busy) return;
+    if (!v?.videoWidth || busy || (landscapeOnly && v.videoHeight > v.videoWidth)) return;
     const at = new Date();
     const k = Math.min(1, PHOTO_MAX / Math.max(v.videoWidth, v.videoHeight));
     const c = document.createElement("canvas");
@@ -165,6 +169,14 @@ export default function StampCamera({ customer, address, staff, status, lastUrl,
       <div className="relative min-h-0 min-w-0 flex-1">
         <video ref={videoRef} playsInline muted autoPlay onLoadedMetadata={() => setReady(true)} className="absolute inset-0 h-full w-full object-contain" />
         <canvas ref={overlayRef} className="pointer-events-none absolute inset-0 h-full w-full object-contain" />
+        {mustRotate && (
+          <div className="absolute inset-x-4 top-4 rounded-xl bg-black/70 p-3 text-center text-sm">
+            <p>🔄 หมุนมือถือเป็นแนวนอนก่อนถ่าย (ตามคู่มือ กฟภ.)</p>
+            <button onClick={() => fileRef.current?.click()} disabled={busy} className="mt-1 py-1 text-xs underline">
+              หมุนแล้วจอไม่ตาม? ใช้กล้องของมือถือแทน
+            </button>
+          </div>
+        )}
         {flash && <div className="absolute inset-0 bg-white/80" />}
         {error && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black px-8 text-center text-sm">
@@ -187,7 +199,7 @@ export default function StampCamera({ customer, address, staff, status, lastUrl,
             const f = e.target.files?.[0];
             e.target.value = "";
             const at = new Date();
-            if (f) void emit(at, () => stampPhoto(f, { ...info(at), gpsText: undefined }, true));
+            if (f) void emit(at, () => stampPhoto(f, { ...info(at), gpsText: undefined }, !landscapeOnly));
           }}
         />
       </div>
@@ -198,7 +210,7 @@ export default function StampCamera({ customer, address, staff, status, lastUrl,
           <button onClick={onClose} aria-label="ดูรูปในโฟลเดอร์" className="h-12 w-12 overflow-hidden rounded-lg bg-white/15">
             {lastUrl && <img src={lastUrl} alt="รูปล่าสุด" className="h-full w-full object-cover" />}
           </button>
-          <button onClick={shoot} disabled={!ready || busy || Boolean(error)} aria-label="ถ่ายรูป" className="h-[72px] w-[72px] rounded-full border-4 border-white p-1 disabled:opacity-40">
+          <button onClick={shoot} disabled={!ready || busy || Boolean(error) || mustRotate} aria-label="ถ่ายรูป" className="h-[72px] w-[72px] rounded-full border-4 border-white p-1 disabled:opacity-40">
             <span className="block h-full w-full rounded-full bg-white" />
           </button>
           <div className="flex flex-col gap-2">

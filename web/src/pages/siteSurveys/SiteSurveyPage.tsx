@@ -9,7 +9,6 @@ import {
   requiredMissing,
   stampPhoto,
   uploadPhoto,
-  PortraitError,
   type Fix,
   type SiteJob,
   type SiteSettings,
@@ -17,6 +16,9 @@ import {
 } from "../../lib/siteSurvey";
 import { printSiteSurvey } from "../../lib/siteSurveyPaper";
 import SignaturePad from "./SignaturePad";
+import StampCamera from "../photos/StampCamera";
+import { ImageViewer } from "../chat/ImageViewer";
+import { photoDay, photoTime, safeName, type Shot } from "../../lib/photoFolders";
 
 type Company = { name?: string; address?: string; phone?: string };
 const input = "w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-brand-navy focus:outline-none";
@@ -37,7 +39,8 @@ export default function SiteSurveyPage() {
   const [signing, setSigning] = useState<"owner" | "engineer" | null>(null);
   const [engineerId, setEngineerId] = useState("");
   const pending = useRef<{ slot: SlotDef; idx: number } | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [camera, setCamera] = useState<{ slot: SlotDef; idx: number } | null>(null);
+  const [viewId, setViewId] = useState<number | null>(null);
   const drawRef = useRef<HTMLInputElement>(null);
   const dirty = useRef(false);
 
@@ -90,42 +93,53 @@ export default function SiteSurveyPage() {
   };
 
   function shoot(slot: SlotDef, idx: number) {
+    if (!slot.drawing) return setCamera({ slot, idx });
     pending.current = { slot, idx };
-    (slot.drawing ? drawRef : fileRef).current?.click();
+    drawRef.current?.click();
   }
 
-  async function onFile(file: File | undefined) {
-    const p = pending.current;
-    if (!file || !p || !job) return;
-    const key = `${p.slot.key}-${p.idx}`;
-    setBusySlot(key);
+  async function upload(slot: SlotDef, idx: number, make: () => Promise<Blob>, at: Date, f: Fix) {
+    if (!job) return;
+    setBusySlot(`${slot.key}-${idx}`);
     setError("");
     try {
-      const at = new Date();
-      const f = p.slot.drawing ? null : (await getFix(6000)) || fix;
-      if (f) setFix(f);
-      const blob = await stampPhoto(
-        file,
-        p.slot.drawing ? null : { at, fix: f, address: d.address || "", customer: d.customerName || "", staff: staff?.name || "", tag: "สำรวจ" }
-      );
-      const photos = await uploadPhoto(job.id, p.slot.key, p.idx, blob, at, f);
+      const photos = await uploadPhoto(job.id, slot.key, idx, await make(), at, f);
       setJob((j) => (j ? { ...j, photos } : j));
     } catch (e) {
-      setError(e instanceof PortraitError ? e.message : e instanceof Error ? e.message : "ถ่ายรูปไม่สำเร็จ");
+      setError(e instanceof TypeError ? "ส่งรูปไม่สำเร็จ (ไม่มีสัญญาณเน็ต) — ถ่ายใหม่อีกครั้ง" : e instanceof Error ? e.message : "ส่งรูปไม่สำเร็จ");
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } finally {
       setBusySlot(null);
-      if (fileRef.current) fileRef.current.value = "";
-      if (drawRef.current) drawRef.current.value = "";
     }
+  }
+
+  // รูปวาด/ถ่ายจากกระดาษ: เลือกจากเครื่อง ไม่ประทับเวลา
+  function onDrawing(file: File | undefined) {
+    const p = pending.current;
+    if (drawRef.current) drawRef.current.value = "";
+    if (file && p) void upload(p.slot, p.idx, () => stampPhoto(file, null), new Date(), null);
+  }
+
+  function onShot(s: Shot) {
+    if (!camera) return;
+    if (s.fix) setFix(s.fix);
+    setCamera(null);
+    URL.revokeObjectURL(s.url);
+    void upload(camera.slot, camera.idx, async () => s.blob, s.at, s.fix);
   }
 
   async function removePhoto(slot: string, idx: number) {
     if (!job || !confirm("ลบรูปนี้?")) return;
     const r = await api.delete<{ photos: SiteJob["photos"] }>(`/site-surveys/${job.id}/photos?slot=${slot}&idx=${idx}`);
-    setJob({ ...job, photos: r.photos });
+    setViewId(null);
+    setJob((j) => (j ? { ...j, photos: r.photos } : j));
   }
 
   const missing = requiredMissing(job.photos);
+  // รูปทั้งหมดเรียงตามฟอร์ม ใช้เปิดดูเต็มจอแล้วเลื่อนดูต่อกันได้
+  const shots = SLOTS.flatMap((s, si) =>
+    Array.from({ length: s.count }, (_, i) => ({ id: si * 10 + i, slot: s, idx: i, photo: job.photos[s.key]?.[i] })).flatMap((x) => (x.photo ? [{ ...x, photo: x.photo }] : []))
+  );
   const radio = (k: string, opts: [string, string][]) => (
     <div className="flex flex-wrap gap-1.5">
       {opts.map(([v, label]) => (
@@ -159,8 +173,7 @@ export default function SiteSurveyPage() {
 
   return (
     <div className="space-y-4 pb-10">
-      <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
-      <input ref={drawRef} type="file" accept="image/*" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
+      <input ref={drawRef} type="file" accept="image/*" className="hidden" onChange={(e) => onDrawing(e.target.files?.[0])} />
 
       <div className="flex items-start gap-3">
         <Link to="/site-surveys" className="mt-1 text-sm text-gray-500">
@@ -194,7 +207,7 @@ export default function SiteSurveyPage() {
           <span className={`text-xs ${missing ? "text-amber-700" : "text-green-700"}`}>{missing ? `ขาดอีก ${missing} รูป` : "ครบแล้ว ✓"}</span>
         </div>
         <div className="space-y-3">
-          {SLOTS.map((s) => (
+          {SLOTS.map((s, si) => (
             <div key={s.key}>
               <div className="mb-1 text-xs font-medium text-gray-700">
                 {s.label}
@@ -206,9 +219,12 @@ export default function SiteSurveyPage() {
                   const busy = busySlot === `${s.key}-${i}`;
                   return p ? (
                     <div key={i} className="relative">
-                      <img src={photoUrl(p)} alt={s.label} className="aspect-[4/3] w-full rounded-lg border object-cover" />
+                      <button type="button" onClick={() => setViewId(si * 10 + i)} aria-label={`เปิดดูรูป ${s.label}`} className="block w-full">
+                        <img src={photoUrl(p)} alt={s.label} className="aspect-[4/3] w-full rounded-lg border object-cover" />
+                      </button>
+                      {busy && <span className="absolute inset-x-0 bottom-0 rounded-b-lg bg-black/60 py-1 text-center text-xs text-white">กำลังอัปโหลด…</span>}
                       <div className="absolute right-1 top-1 flex gap-1">
-                        <button type="button" onClick={() => shoot(s, i)} className="rounded-full bg-white/90 px-2 py-0.5 text-xs shadow">
+                        <button type="button" disabled={busySlot !== null} onClick={() => shoot(s, i)} className="rounded-full bg-white/90 px-2 py-0.5 text-xs shadow">
                           ถ่ายใหม่
                         </button>
                         <button type="button" onClick={() => removePhoto(s.key, i)} className="rounded-full bg-white/90 px-2 py-0.5 text-xs text-red-600 shadow">
@@ -365,6 +381,31 @@ export default function SiteSurveyPage() {
         </button>
       </div>
 
+      {camera && (
+        <StampCamera
+          customer={d.customerName || ""}
+          address={d.address || ""}
+          staff={staff?.name || ""}
+          status={camera.slot.label}
+          tag="สำรวจ"
+          landscapeOnly
+          onShot={onShot}
+          onClose={() => setCamera(null)}
+        />
+      )}
+      {viewId !== null && (
+        <ImageViewer
+          images={shots}
+          startId={viewId}
+          onClose={() => setViewId(null)}
+          urlOf={(x) => photoUrl(x.photo)}
+          nameOf={(x) => {
+            const at = new Date(x.photo.at);
+            return `${safeName(d.customerName || "")}-${x.slot.key}-${photoDay(at)}-${photoTime(at)}.jpg`;
+          }}
+          onDelete={(x) => void removePhoto(x.slot.key, x.idx)}
+        />
+      )}
       {signing && (
         <SignaturePad
           title={signing === "owner" ? `เซ็นชื่อ: ${d.customerName || "เจ้าของ"}` : "เซ็นชื่อ: วิศวกรผู้ตรวจสอบ"}
