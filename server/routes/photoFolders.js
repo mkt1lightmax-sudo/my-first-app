@@ -1,6 +1,6 @@
 // รูปหน้างาน: โฟลเดอร์แยกตามลูกค้า ถ่ายด้วยกล้องในแอป
-// ช่าง (ผู้สำรวจ/ช่างติดตั้ง) เห็นทุกโฟลเดอร์ ถ่ายและดูได้ — ลบได้เฉพาะเจ้าของ
-// คนอื่นที่มีชื่อในนัด (เช่น หัวหน้าทีม) ใช้ได้เฉพาะโฟลเดอร์ของนัดนั้น
+// แอดมิน / ผู้ช่วยแอดมิน / ช่าง (ผู้สำรวจ, ช่างติดตั้ง) เห็นทุกโฟลเดอร์ ถ่ายและดูได้ — ลบได้เฉพาะเจ้าของ
+// คนอื่นที่มีชื่อในนัด (เช่น เซล) ใช้ได้เฉพาะโฟลเดอร์ของนัดนั้น
 const express = require("express");
 const { Readable } = require("stream");
 const { query } = require("../db/pool");
@@ -74,7 +74,7 @@ router.post("/for-appointment/:appointmentId", async (req, res) => {
     )
   ).rows[0];
   if (!a) return res.status(404).json({ ok: false, error: "ไม่พบนัดหมาย" });
-  if (!a.mine && !can(req.staff, "photos.use")) return res.status(403).json({ ok: false, error: "ถ่ายรูปได้เฉพาะช่าง หรือคนที่มีชื่อในนัดนี้" });
+  if (!a.mine && !can(req.staff, "photos.use")) return res.status(403).json({ ok: false, error: "ถ่ายรูปได้เฉพาะแอดมิน ช่าง หรือคนที่มีชื่อในนัดนี้" });
   const had = (
     await query("SELECT id, survey_id FROM photo_folders WHERE appointment_id = $1 OR survey_id = $2 ORDER BY (appointment_id = $1) IS TRUE DESC LIMIT 1", [a.id, a.survey_id])
   ).rows[0];
