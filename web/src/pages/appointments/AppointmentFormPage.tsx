@@ -16,6 +16,7 @@ import { useAuth } from "../../context/AuthContext";
 import SurveySlotPicker from "./SurveySlotPicker";
 import MapPinPicker, { googleMapsUrl } from "../../components/MapPinPicker";
 import LocationCard from "../../components/LocationCard";
+import { goBack } from "../../lib/goBack";
 import { KIND_FOR_JOB } from "../../lib/photoFolders";
 import { can, canEditAppointment, isOwner } from "../../lib/permissions";
 
@@ -101,6 +102,7 @@ export default function AppointmentFormPage() {
   const [slotDate, setSlotDate] = useState(todayKey());
   const useSlots = type === "site_survey" && !overrideMode;
   const notesRef = useRef<HTMLTextAreaElement>(null);
+  const dirty = useRef(false); // พิมพ์แก้แล้วยังไม่ได้บันทึก → ถามก่อนกลับ
 
   // ช่องหมายเหตุขยายตามความยาวข้อความ (ไม่ตัดข้อความ)
   useLayoutEffect(() => {
@@ -297,7 +299,17 @@ export default function AppointmentFormPage() {
 
   return (
     <div>
-      <h1 className="mb-4 text-xl font-semibold text-gray-900">{isEditing ? "รายละเอียดงาน" : "สร้างนัดหมาย"}</h1>
+      <div className="mb-4 flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => (!dirty.current || window.confirm("ยังไม่ได้บันทึกที่แก้ไว้ ออกเลยไหม?")) && goBack(navigate, "/appointments")}
+          aria-label="กลับ"
+          className="-ml-2 px-3 py-1 text-2xl leading-7 text-gray-600"
+        >
+          ‹
+        </button>
+        <h1 className="text-xl font-semibold text-gray-900">{isEditing ? "รายละเอียดงาน" : "สร้างนัดหมาย"}</h1>
+      </div>
 
       {/* ปิดงาน: ถึงวันงานแล้ว → ทำเสร็จกดปิดงาน (เจ้าของ / แอดมิน / ผู้ช่วยแอดมิน / เจ้าของงาน), ยกเลิกเฉพาะเจ้าของและแอดมิน */}
       {loaded && loaded.status === "scheduled" && new Date(loaded.scheduled_start).getTime() <= Date.now() &&
@@ -354,7 +366,7 @@ export default function AppointmentFormPage() {
       {readOnly && (
         <p className="mb-3 rounded-lg bg-gray-100 p-3 text-sm text-gray-600">คุณดูงานนี้ได้อย่างเดียว แก้ไขไม่ได้</p>
       )}
-      <form onSubmit={handleSubmit} className="rounded-2xl border bg-white p-4">
+      <form onSubmit={handleSubmit} onChange={() => (dirty.current = true)} className="rounded-2xl border bg-white p-4">
         <fieldset disabled={readOnly} className="space-y-4">
         <div>
           <label className={labelClass}>ประเภทนัดหมาย</label>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../../lib/api";
 import { useAuth } from "../../context/AuthContext";
+import { goBack } from "../../lib/goBack";
 import { can, isOwner } from "../../lib/permissions";
 import { thaiDateShort } from "../../lib/siteSurvey";
 import { folderPhotoUrl, kindOf, PHOTO_KINDS, photoDay, photoTime, safeName, uploadShot, zipFolder, type FolderPhoto, type PhotoFolder, type PhotoKind, type Shot } from "../../lib/photoFolders";
@@ -178,7 +179,12 @@ export default function PhotoFolderPage() {
       <div className="flex items-start gap-2">
         <Link
           to={back}
-          onClick={(e) => pending.length > 0 && !window.confirm("ยังมีรูปที่ส่งไม่เสร็จ ออกแล้วรูปที่ส่งไม่ผ่านจะหาย ออกเลยไหม?") && e.preventDefault()}
+          onClick={(e) => {
+            const stay = pending.length > 0 && !window.confirm("ยังมีรูปที่ส่งไม่เสร็จ ออกแล้วรูปที่ส่งไม่ผ่านจะหาย ออกเลยไหม?");
+            if (!stay && !job) return;
+            e.preventDefault();
+            if (!stay) goBack(nav, back); // มาจากนัด = ถอยกลับ ไม่เปิดหน้านัดซ้อนอีกชั้น
+          }}
           aria-label="กลับ"
           className="px-1 text-xl leading-7 text-gray-600"
         >
