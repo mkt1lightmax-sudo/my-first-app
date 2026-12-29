@@ -136,6 +136,18 @@ function SettingsCard() {
           <input className={input} value={s.vendorNo} onChange={(e) => setS({ ...s, vendorNo: e.target.value })} />
         </label>
       </div>
+      {(
+        [
+          ["name", "บริษัท/ชื่อ (บนฟอร์ม)"],
+          ["phone", "โทรศัพท์"],
+          ["address", "ที่อยู่"],
+        ] as const
+      ).map(([k, label]) => (
+        <label key={k} className="block">
+          <span className="text-xs text-gray-500">{label}</span>
+          <input className={input} placeholder="ว่างไว้ = ใช้ข้อมูลเดียวกับใบเสนอราคา" value={s.company?.[k] || ""} onChange={(e) => setS({ ...s, company: { ...s.company, [k]: e.target.value } })} />
+        </label>
+      ))}
       <div>
         <div className="mb-1 text-xs text-gray-500">วิศวกรผู้ตรวจสอบ</div>
         {s.engineers.map((e, i) => (

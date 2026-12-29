@@ -15,7 +15,7 @@ import {
   type SiteSig,
   type SlotDef,
 } from "../../lib/siteSurvey";
-import { printSiteSurvey } from "../../lib/siteSurveyPaper";
+import { printSiteSurvey, ROOF_SHAPES } from "../../lib/siteSurveyPaper";
 import { can, isOwner } from "../../lib/permissions";
 import { goBack } from "../../lib/goBack";
 import SignaturePad from "./SignaturePad";
@@ -327,13 +327,23 @@ export default function SiteSurveyPage() {
         {row("ช่องแสง", yn("skylight"))}
         {row("ลูกหมุน", yn("ventilator"))}
         {row("ระบบล่อฟ้า", yn("lightning"))}
-        {row("ลอนหลังคา", radio("roofSeam", [["lfeet", "L-Feet"], ["klip", "KlipLock"]]))}
+        {row("ลอนหลังคา", radio("roofSeam", [["lfeet", "L-Feet"], ["klip", "KipLock"]]))}
         {row(
           "รูปทรงหลังคา",
-          radio(
-            "roofShape",
-            ["หน้าจั่ว", "ปั้นหยา", "เพิงหมาแหงน", "หลังคาโค้ง", "ทรงโมเดิร์น/แบน", "ผีเสื้อ", "other"].map((s) => [s, s === "other" ? "อื่นๆ" : s] as [string, string])
-          )
+          <div className="grid grid-cols-3 gap-2">
+            {[...ROOF_SHAPES, "other"].map((s, i) => (
+              <button
+                key={s}
+                type="button"
+                aria-pressed={d.roofShape === s}
+                onClick={() => set({ roofShape: d.roofShape === s ? "" : s })}
+                className={`flex flex-col items-center justify-end gap-1 rounded-xl border p-2 text-xs ${d.roofShape === s ? "border-brand-navy bg-[#EEF1F8] font-semibold text-brand-navy ring-1 ring-brand-navy" : "border-gray-200 bg-white text-gray-700"}`}
+              >
+                {s !== "other" && <img src={`/forms/roof-${i + 1}.png`} alt="" className="h-11 w-full object-contain mix-blend-multiply" />}
+                {s === "other" ? "อื่นๆ" : s}
+              </button>
+            ))}
+          </div>
         )}
         {d.roofShape === "other" && text("roofShapeOther", "รูปทรงอื่นๆ")}
       </section>

@@ -1,113 +1,170 @@
-// หน้ากระดาษ "แบบฟอร์มรายงานการสำรวจ" ภาคผนวก ข — เปิดหน้าต่างพิมพ์ แล้วบันทึกเป็น PDF ได้
-import { SLOTS, photoUrl, type SiteJob, type SiteSettings } from "./siteSurvey";
+// ใบพิมพ์ "แบบฟอร์มรายงานการสำรวจ" ภาคผนวก ข — ใช้หน้าจริงของฟอร์มเป็นพื้น (public/forms/appendix-b-1..4.png) แล้วเติมข้อมูล/รูปลงช่อง
+// พิกัดทุกตัวเป็นพิกเซลบนหน้า A4 300 dpi (2480 x 3508)
+import { photoUrl, type SiteJob, type SiteSettings } from "./siteSurvey";
 
 type Company = { name?: string; address?: string; phone?: string };
 
+const W = 2480;
+const H = 3508;
 const esc = (s: unknown) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const TH_MONTHS = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
 const thaiLongDate = (iso?: string) => {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || "");
-  return m ? `${Number(m[3])} ${TH_MONTHS[Number(m[2]) - 1]} ${Number(m[1]) + 543}` : "";
+  return m ? `${Number(m[3])} ${TH_MONTHS[Number(m[2]) - 1]} ${Number(m[1]) + 543}` : iso || "";
 };
 
-const CSS = `
-@page{size:A4;margin:12mm 13mm 14mm}
-*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-body{font-family:"Noto Sans Thai",Tahoma,sans-serif;font-size:10pt;color:#111;line-height:1.55;margin:0}
-h1{font-size:13pt;text-align:center;margin:0}
-.sub{text-align:center;font-size:9.5pt;margin:2px 0 8px}
-.top{display:flex;justify-content:space-between;font-size:8.5pt;color:#555;border-bottom:1px solid #999;padding-bottom:4px;margin-bottom:8px}
-h2{font-size:10.5pt;margin:10px 0 4px;background:#eef1f5;padding:3px 6px}
-h3{font-size:10pt;margin:6px 0 2px}
-.row{margin:2px 0 2px 10px}
-.fill{border-bottom:1px dotted #333;padding:0 6px;color:#0b3a8a;font-weight:600}
-.ck{margin-right:12px;white-space:nowrap}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px}
-figure{margin:0;break-inside:avoid}
-figure img,.empty{width:100%;aspect-ratio:4/3;object-fit:cover;border:1px solid #888;display:block}
-.empty{display:flex;align-items:center;justify-content:center;color:#999;font-size:9pt;background:#fafafa}
-figcaption{text-align:center;font-size:8.5pt;margin-top:2px}
-.pb{break-before:page}
-.sig{display:flex;justify-content:space-around;margin-top:18px;text-align:center;font-size:9.5pt;break-inside:avoid}
-.sig .line{width:220px;height:60px;border-bottom:1px dotted #333;margin:0 auto 2px;display:flex;align-items:flex-end;justify-content:center}
-.sig img{max-height:58px;max-width:220px}
-`;
+export const ROOF_SHAPES = ["หน้าจั่ว", "ปั้นหยา", "เพิงหมาแหงน", "หลังคาโค้ง", "ทรงโมเดิร์น/แบน", "ผีเสื้อ"]; // เรียงตามรูปในฟอร์ม
+
+// ช่องรูป: [ช่อง, รูปที่, ซ้าย, บน, ขวา, ล่าง]
+type Cell = [string, number, number, number, number, number];
+const pair = (a: string, ai: number, b: string, bi: number, top: number, bottom: number): Cell[] => [
+  [a, ai, 223, top, 1218, bottom],
+  [b, bi, 1222, top, 2217, bottom],
+];
+const PAGE3: Cell[] = [
+  ...pair("inv", 0, "inv", 1, 503, 998),
+  ...pair("box", 0, "box", 1, 1059, 1555),
+  ...pair("exl", 0, "exl", 1, 1634, 2127),
+  ...pair("roof", 0, "roof", 1, 2191, 2614),
+  ["layoutPanel", 0, 223, 2690, 2217, 3255],
+];
+const PAGE4: Cell[] = [
+  ...pair("layoutMdb", 0, "layoutMdb", 1, 374, 798),
+  ...pair("frame", 0, "frame", 1, 859, 1355),
+  ...pair("dc", 0, "ac", 0, 1431, 1854),
+  ...pair("ladder", 0, "water", 0, 1930, 2354),
+  ["meter", 0, 223, 2418, 2217, 2910],
+];
+
+const SIZE = 58.3; // 14 pt เท่าของเดิม
+
+// ข้อความ 1 ช่อง — ยาวเกินช่องจะย่อให้พอดีตอนพิมพ์ (data-w)
+const txt = (v: string | undefined, x: number, y: number, w: number, size: number, center = false) =>
+  v?.trim() ? `<text x="${center ? x + w / 2 : x}" y="${y}" font-size="${size}" data-w="${w}"${center ? ' text-anchor="middle"' : ""}>${esc(v.trim())}</text>` : "";
+// ช่องในส่วนที่ 1: พื้นมีเส้นประอยู่แล้ว (y = เส้นประ)
+const line = (v: string | undefined, y: number, x0: number, x1: number, size = SIZE) => txt(v, x0 + 26, y - 2, x1 - x0 - 34, size);
+// ช่องจุดไข่ปลา "......" (y = จุด): เปลี่ยนเป็นเส้นประแล้วพิมพ์บนเส้น แบบเดียวกับส่วนที่ 1 / ไม่ได้กรอก = คงจุดไว้
+const dots = (v: string | undefined, y: number, x0: number, x1: number) =>
+  v?.trim()
+    ? `<rect x="${x0 - 3}" y="${y - 9}" width="${x1 - x0 + 6}" height="12" fill="#fff"/><line x1="${x0}" x2="${x1}" y1="${y + 6}" y2="${y + 6}" stroke="#000" stroke-width="3" stroke-dasharray="3 4"/>${txt(v, x0 + 14, y - 1, x1 - x0 - 22, SIZE)}`
+    : "";
+const check = (x: number, y: number) => `<path d="M${x - 19} ${y - 4}L${x - 7} ${y + 9}L${x + 19} ${y - 18}" fill="none" stroke="#000" stroke-width="8"/>`;
+// ติ๊กใน "[ ]" (x,y = กลางวงเล็บ): เลื่อน "[" ไปทางซ้ายให้มีที่ว่าง เครื่องหมายถูกจะได้ไม่ทับวงเล็บ
+const tick = (on: boolean, x: number, y: number) =>
+  on ? `<rect x="${x - 17}" y="${y - 19}" width="21" height="38" fill="#fff"/><path d="M${x - 32} ${y - 15}h-7v31h7" fill="none" stroke="#000" stroke-width="3"/>${check(x - 14, y)}` : "";
 
 export function siteSurveyHtml(job: SiteJob, settings: SiteSettings, company: Company) {
   const d = job.data;
-  const f = (v?: string, w = 60) => `<span class="fill" style="min-width:${w}px;display:inline-block">${esc(v || "")}</span>`;
-  const ck = (on: boolean, t: string) => `<span class="ck">${on ? "☑" : "☐"} ${esc(t)}</span>`;
-  const yn = (k: string) => ck(d[k] === "yes", "มี") + ck(d[k] === "no", "ไม่มี");
+  const o = location.origin;
   const utility = d.utility || settings.utility;
   const old = d.existingSolar === "yes";
-  const shapes = ["หน้าจั่ว", "ปั้นหยา", "เพิงหมาแหงน", "หลังคาโค้ง", "ทรงโมเดิร์น/แบน", "ผีเสื้อ"];
-  const fig = (slotKey: string, i: number, label: string) => {
-    const p = job.photos[slotKey]?.[i];
-    return `<figure>${p ? `<img src="${esc(location.origin + photoUrl(p))}">` : `<div class="empty">ไม่มีรูป</div>`}<figcaption>${esc(label)}</figcaption></figure>`;
-  };
-  const figs = (keys: string[]) =>
-    keys
-      .map((k) => {
-        const s = SLOTS.find((x) => x.key === k)!;
-        return Array.from({ length: s.count }, (_, i) => fig(k, i, s.label)).join("");
-      })
-      .join("");
-  const sigBox = (role: "owner" | "engineer", fallbackName: string, title: string) => {
-    const s = job.sig[role];
-    return `<div><div class="line">${s ? `<img src="${s.img}">` : ""}</div>(${esc(s?.name || fallbackName || "………………………………")})${
-      role === "engineer" && s?.license ? `<br>เลขทะเบียน ${esc(s.license)}` : ""
-    }<br>${title}</div>`;
-  };
+  const yn = (k: string, y: number, yes = 778, no = 946) => tick(d[k] === "yes", yes, y) + tick(d[k] === "no", no, y);
 
-  const body = `
-<div class="top"><span>ภาคผนวก ข · คู่มือโครงการโซลาร์ภาคประชาชน</span><span>เลขที่งาน SV-${String(job.id).padStart(4, "0")}</span></div>
-<h1>แบบฟอร์มรายงานการสำรวจ</h1>
-<div class="sub">การติดตั้งระบบผลิตไฟฟ้าจากพลังงานแสงอาทิตย์บนหลังคา (Solar Rooftop), บนพื้น (Ground-Mounted) และ ติดตั้งบนแหล่งน้ำ (Floating Solar)<br>สำรวจวันที่ ${f(thaiLongDate(d.surveyDate), 140)}</div>
-<h2>1. ข้อมูลทั่วไป</h2>
-<h3>■ ลูกค้า</h3>
-<div class="row">ชื่อ – นามสกุล/สถานที่ ผู้ขอติดตั้งฯ ${f(d.customerName, 180)} โทรศัพท์ ${f(d.phone, 100)}</div>
-<div class="row">ที่อยู่ ${f(d.address, 400)}</div>
-<div class="row">พิกัด GPS ${f(d.gps, 160)} &nbsp; เลขที่มิเตอร์ของการไฟฟ้า ${f(d.meterNo, 100)}</div>
-<h3>■ ผู้เข้าสำรวจ</h3>
-<div class="row">ดำเนินการโดยผู้รับจ้าง (Vendor List) ${ck(utility === "mea", "กฟน.")}${ck(utility === "pea", "กฟภ.")} เลขที่ ${f(settings.vendorNo, 100)}</div>
-<div class="row">บริษัท/ชื่อ ${f(company.name, 260)} โทรศัพท์ ${f(company.phone, 100)}</div>
-<div class="row">ที่อยู่ ${f(company.address, 400)}</div>
-<h2>2. การสำรวจพื้นที่หน้างานจริง</h2>
-<div class="row"><b>2.1 รูปแบบการติดตั้ง</b> ${ck(d.installType === "rooftop", "บนหลังคา (Solar Rooftop)")}${ck(d.installType === "ground", "บนพื้น (Ground-Mounted)")}${ck(d.installType === "floating", "บนแหล่งน้ำ (Floating Solar)")}</div>
-<div class="row"><b>2.2 พื้นที่ติดตั้ง</b> โดยประมาณ ${f(d.area)} ตร.ม.</div>
-<div class="row"><b>2.3 ระบบ Solar เดิม</b> ${yn("existingSolar")}</div>
-<div class="row">กรณีมีระบบ Solar เดิม: รูปแบบโครงการ ${ck(old && d.oldType === "epc", "EPC")}${ck(old && d.oldType === "other", "อื่น ๆ")}${f(old && d.oldType === "other" ? d.oldTypeOther : "", 80)} &nbsp; ขนาดติดตั้ง ${f(old ? d.oldKwp : "", 50)} kWp &nbsp; จุดติดตั้ง ${f(old ? d.oldPos : "", 140)}</div>
-<div class="row"><b>2.4 กรณีติดตั้งบนหลังคา</b></div>
-<div class="row">อายุหลังคา ${f(d.roofAge, 40)} ปี &nbsp; พื้นที่หลังคาจริง ${f(d.roofArea, 50)} ตร.ม. &nbsp; หลังคาหันทิศทางไหน ${f(d.roofDir, 80)} &nbsp; ความสูงอาคาร ${f(d.floors, 40)} ชั้น</div>
-<div class="row">ช่องแสง ${yn("skylight")} &nbsp; ลูกหมุน ${yn("ventilator")} &nbsp; ระบบล่อฟ้า ${yn("lightning")} &nbsp; ลอนหลังคา ${ck(d.roofSeam === "lfeet", "L-Feet")}${ck(d.roofSeam === "klip", "KlipLock")}</div>
-<div class="row">รูปทรงหลังคา ${shapes.map((s) => ck(d.roofShape === s, s)).join("")}${ck(d.roofShape === "other", "อื่นๆ")}${d.roofShape === "other" ? f(d.roofShapeOther, 80) : ""}</div>
-<h2>3. สรุปปริมาณการติดตั้ง</h2>
-<div class="row">ชนิด/รุ่นของแผง Solar ${ck(d.panelType === "n", "N-Type")}${ck(d.panelType === "p", "P-Type")} &nbsp; จำนวนแผง ${f(d.panelCount, 40)} แผ่น &nbsp; รวมขนาดติดตั้ง ${f(d.kwp, 50)} kWp</div>
-<div class="row">อินเวอร์เตอร์ ขนาด ${f(d.invKw, 40)} kW จำนวน ${f(d.invCount, 30)} เครื่อง</div>
-<div class="row">ระบบน้ำ (Water Cleaning) ตำแหน่ง ${f(d.waterPos, 140)} ความยาว ${f(d.waterLen, 40)} เมตร</div>
-<div class="row">ระบบกันย้อน (Zero Export) ตำแหน่ง ${f(d.zeroPos, 140)} ประเภท ${f(d.zeroType, 120)}</div>
-<div class="row">จุดเชื่อมต่อ (Injection) ตำแหน่ง ${f(d.injPos, 140)} ขนาดพิกัด ${f(d.injAt, 40)} AT</div>
-<div class="row">สาย DC ความยาว ${f(d.dcLen, 40)} เมตร ขนาด ${f(d.dcSize, 40)} ตร.มม. &nbsp; สาย AC ความยาว ${f(d.acLen, 40)} เมตร ขนาด ${f(d.acSize, 40)} ตร.มม.</div>
-<div class="row">สายสื่อสาร ความยาว ${f(d.commLen, 40)} เมตร ขนาด ${f(d.commSize, 40)} ตร.มม.</div>
-<div class="row">ข้อมูลอื่น ๆ เพิ่มเติม ${f(d.notes, 400)}</div>
-<h2 class="pb">4. รูปถ่ายสถานที่ติดตั้ง (รูปถ่ายแนวนอน มี Time Stamp)</h2>
-<div class="grid">${figs(["inv", "box", "exl", "roof"])}</div>
-<div class="grid" style="margin-top:8px">${figs(["layoutPanel", "layoutMdb"])}</div>
-<div class="grid" style="margin-top:8px">${figs(["frame", "dc", "ac", "ladder", "water", "meter"])}</div>
-<div class="sig">${sigBox("owner", d.customerName || "", "ผู้รับทราบ: ผู้ว่าจ้าง/เจ้าของ/ผู้แทน")}${sigBox("engineer", "", "ผู้สำรวจ: วิศวกรผู้ตรวจสอบ")}</div>`;
-  return body;
+  const page = (n: number, svg: string, cells: Cell[] = []) =>
+    `<div class="p"><img class="bg" src="${o}/forms/appendix-b-${n}.png">${cells
+      .map(([k, i, l, t, r, b]) => {
+        const p = job.photos[k]?.[i];
+        const pc = (v: number, of: number) => `${((v / of) * 100).toFixed(3)}%`;
+        return p ? `<img class="ph" src="${esc(o + photoUrl(p))}" style="left:${pc(l + 6, W)};top:${pc(t + 6, H)};width:${pc(r - l - 12, W)};height:${pc(b - t - 12, H)}">` : "";
+      })
+      .join("")}<svg viewBox="0 0 ${W} ${H}">${svg}</svg></div>`;
+
+  const p1 =
+    line(thaiLongDate(d.surveyDate), 588, 360, 937, 54.2) +
+    line(d.customerName, 838, 760, 1569) +
+    line(d.phone, 838, 1705, 2206) +
+    line(d.address, 907, 291, 2206) +
+    line(d.gps, 976, 371, 1015) +
+    line(d.meterNo, 1045, 607, 1146) +
+    tick(utility === "mea", 852, 1180) +
+    (utility === "pea" ? check(1052, 1175) : "") +
+    line(settings.vendorNo, 1194, 1316, 1654) +
+    line(company.name, 1263, 375, 1487) +
+    line(company.phone, 1263, 1622, 2206) +
+    line(company.address, 1332, 291, 2206) +
+    tick(d.installType === "rooftop", 287, 1729) +
+    tick(d.installType === "ground", 287, 1789) +
+    tick(d.installType === "floating", 287, 1850) +
+    dots(d.area, 1986, 612, 958) +
+    yn("existingSolar", 2101, 287, 456) +
+    tick(old && d.oldType === "epc", 778, 2222) +
+    tick(old && d.oldType === "other", 985, 2222) +
+    dots(old && d.oldType === "other" ? d.oldTypeOther : "", 2232, 1082, 1372) +
+    dots(old ? d.oldKwp : "", 2291, 656, 971) +
+    dots(old ? d.oldPos : "", 2351, 631, 1261) +
+    dots(d.roofAge, 2477, 430, 774) +
+    dots(d.roofArea, 2537, 490, 832) +
+    dots(d.roofDir, 2597, 566, 1053) +
+    dots(d.floors, 2656, 478, 820) +
+    yn("skylight", 2781) +
+    yn("ventilator", 2843) +
+    yn("lightning", 2905) +
+    tick(d.roofSeam === "lfeet", 778, 2969) +
+    tick(d.roofSeam === "klip", 946, 2969);
+
+  const shapeY = [519, 765, 1010, 1273, 1506, 1799];
+  const other = d.roofShape === "other";
+  const p2 =
+    ROOF_SHAPES.map((s, i) => tick(d.roofShape === s, 662, shapeY[i])).join("") +
+    tick(other, 662, 2044) +
+    (other && d.roofShapeOther ? `<line x1="1060" x2="2000" y1="2068" y2="2068" stroke="#000" stroke-width="3" stroke-dasharray="3 4"/>${txt(d.roofShapeOther, 1074, 2061, 910, SIZE)}` : "") +
+    tick(d.panelType === "n", 664, 2428) +
+    tick(d.panelType === "p", 895, 2428) +
+    dots(d.panelCount, 2510, 420, 690) +
+    dots(d.kwp, 2580, 476, 742) +
+    dots(d.invKw, 2651, 528, 802) +
+    dots(d.invCount, 2651, 981, 1262) +
+    dots(d.waterPos, 2721, 768, 1086) +
+    dots(d.waterLen, 2721, 1259, 1527) +
+    dots(d.zeroPos, 2791, 770, 1060) +
+    dots(d.zeroType, 2791, 1216, 1514) +
+    dots(d.injPos, 2861, 690, 976) +
+    dots(d.injAt, 2861, 1161, 1454) +
+    dots(d.dcLen, 2931, 856, 1125) +
+    dots(d.dcSize, 2931, 1325, 1618) +
+    dots(d.acLen, 3002, 863, 1125) +
+    dots(d.acSize, 3002, 1325, 1618) +
+    dots(d.commLen, 3072, 927, 1246) +
+    dots(d.commSize, 3072, 1445, 1738) +
+    dots(d.notes?.replace(/\s+/g, " "), 3142, 536, 2168);
+
+  const sign = (role: "owner" | "engineer", x0: number, nx: number) => {
+    const s = job.sig[role];
+    const name = s?.name || (role === "owner" ? d.customerName : "");
+    return (
+      (s ? `<image href="${s.img}" x="${x0 - 20}" y="3085" width="404" height="140" preserveAspectRatio="xMidYMax meet"/>` : "") +
+      (name ? `<rect x="${nx - 1}" y="3266" width="364" height="14" fill="#fff"/>${txt(name, nx + 4, 3272, 354, SIZE, true)}` : "")
+    );
+  };
+  return page(1, p1) + page(2, p2) + page(3, "", PAGE3) + page(4, sign("owner", 406, 530) + sign("engineer", 1463, 1554), PAGE4);
 }
+
+// หน้ากระดาษ: ขนาดอิงความกว้าง — มือถือบางเครื่องใส่ขอบกระดาษเอง ก็ยังได้ 4 หน้าพอดี
+const CSS = `
+@page{size:A4;margin:0}
+*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+html,body{margin:0;background:#fff}
+.p{position:relative;width:100%;aspect-ratio:2480/3500;overflow:hidden;break-inside:avoid;break-after:page}
+.p:last-of-type{break-after:auto}
+.bg,svg{position:absolute;left:0;top:0;width:100%;height:auto;display:block}
+.ph{position:absolute;object-fit:contain}
+text{font-family:"THSarabunPSK";fill:#000}
+@media screen{html{background:#888}.p{max-width:900px;margin:0 auto 12px;background:#fff}}
+`;
+
+// รอฟอนต์ + รูปครบ → ย่อข้อความที่ยาวเกินช่อง → เปิดหน้าพิมพ์
+const READY = `Promise.all([document.fonts.load('60px THSarabunPSK','กA').catch(function(){})].concat([].slice.call(document.images).map(function(i){return i.complete?0:new Promise(function(r){i.onload=i.onerror=r})}))).then(function(){
+[].slice.call(document.querySelectorAll('text[data-w]')).forEach(function(t){var w=t.getComputedTextLength(),m=+t.getAttribute('data-w');if(w>m)t.setAttribute('font-size',(+t.getAttribute('font-size')*m/w).toFixed(1))});
+document.body.dataset.ready='1';setTimeout(function(){window.print()},300)})`;
 
 export function printSiteSurvey(job: SiteJob, settings: SiteSettings, company: Company) {
   const w = window.open("", "_blank");
   if (!w) return false;
-  const fontLink = document.querySelector('link[href*="Noto+Sans+Thai"]') as HTMLLinkElement | null;
   w.document.write(
-    `<!doctype html><html lang="th"><head><meta charset="utf-8"><title>รายงานสำรวจ SV-${String(job.id).padStart(4, "0")} ${esc(job.data.customerName || "")}</title>` +
-      (fontLink ? `<link rel="stylesheet" href="${esc(fontLink.href)}">` : "") +
-      `<style>${CSS}</style></head><body>${siteSurveyHtml(job, settings, company)}` +
-      `<script>Promise.all([document.fonts?document.fonts.ready:0].concat([].slice.call(document.images).map(function(i){return i.complete?0:new Promise(function(r){i.onload=i.onerror=r})}))).then(function(){setTimeout(function(){window.print()},300)})<\/script></body></html>`
+    `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>ภาคผนวก ข SV-${String(job.id).padStart(4, "0")} ${esc(job.data.customerName || "")}</title>` +
+      `<style>@font-face{font-family:"THSarabunPSK";src:url("${location.origin}/fonts/THSarabunPSK.ttf")}${CSS}</style></head><body>${siteSurveyHtml(job, settings, company)}` +
+      `<script>${READY}</script></body></html>`
   );
   w.document.close();
   return true;

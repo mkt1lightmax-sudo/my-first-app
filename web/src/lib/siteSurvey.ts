@@ -32,7 +32,7 @@ export type SiteJob = {
   updated_at: string;
 };
 export type Engineer = { id: string; name: string; license: string };
-export type SiteSettings = { utility: "pea" | "mea"; vendorNo: string; engineers: Engineer[] };
+export type SiteSettings = { utility: "pea" | "mea"; vendorNo: string; engineers: Engineer[]; company?: { name?: string; phone?: string; address?: string } };
 
 export const photoUrl = (p: SitePhoto) => `/api/site-surveys/photo?p=${encodeURIComponent(p.path)}`;
 

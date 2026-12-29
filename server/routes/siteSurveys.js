@@ -23,6 +23,7 @@ const num = (v) => (v !== undefined && v !== "" && Number.isFinite(Number(v)) ? 
 const photoEntry = (req, path) => ({ path, at: str(req.query.at, 40) || new Date().toISOString(), lat: num(req.query.lat), lng: num(req.query.lng), by: req.staff.name });
 const today = () => new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
 
+const companyOf = (c) => ({ name: str(c?.name, 200).trim(), phone: str(c?.phone, 60).trim(), address: str(c?.address, 300).trim() });
 async function loadSettings() {
   const r = await query("SELECT value FROM app_settings WHERE key = $1", [SETTINGS_KEY]);
   const v = r.rows[0]?.value || {};
@@ -30,6 +31,7 @@ async function loadSettings() {
     utility: v.utility === "mea" ? "mea" : "pea",
     vendorNo: str(v.vendorNo, 60),
     engineers: Array.isArray(v.engineers) ? v.engineers : [],
+    company: companyOf(v.company), // ชื่อ/ที่อยู่บริษัทบนฟอร์ม (ว่าง = ใช้ของใบเสนอราคา)
   };
 }
 
@@ -43,7 +45,7 @@ router.put("/settings", requireOwner, async (req, res) => {
     .slice(0, 30)
     .map((e) => ({ id: str(e?.id, 20) || Math.random().toString(36).slice(2, 10), name: str(e?.name, 100).trim(), license: str(e?.license, 60).trim() }))
     .filter((e) => e.name);
-  const value = { utility: s.utility === "mea" ? "mea" : "pea", vendorNo: str(s.vendorNo, 60).trim(), engineers };
+  const value = { utility: s.utility === "mea" ? "mea" : "pea", vendorNo: str(s.vendorNo, 60).trim(), engineers, company: companyOf(s.company) };
   await query(
     `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2, now())
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
@@ -212,7 +214,9 @@ router.get("/:id", async (req, res) => {
   if (!job) return res.status(404).json({ ok: false, error: "ไม่พบงานสำรวจ" });
   // ข้อมูลบริษัทบนใบพิมพ์ — ส่งมาให้เลย เพราะบางตำแหน่งเปิดหน้าตั้งค่าใบเสนอราคาไม่ได้
   const c = (await quoteSettings.load()).settings?.company || {};
-  res.json({ ok: true, job, settings: await loadSettings(), company: { name: c.name, address: c.address, phone: c.phone } });
+  const settings = await loadSettings();
+  const own = settings.company;
+  res.json({ ok: true, job, settings, company: { name: own.name || c.name, address: own.address || c.address, phone: own.phone || c.phone } });
 });
 
 // แบบฟอร์ม: เก็บเฉพาะข้อความสั้นๆ / ลายเซ็น: รูป PNG (data URL)
