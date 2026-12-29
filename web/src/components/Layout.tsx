@@ -204,7 +204,7 @@ export default function Layout() {
                   รูปหน้างาน
                 </Link>
               )}
-              {isOwner(staff) && (
+              {can(staff, "photos.use") && (
                 <Link
                   to="/site-surveys"
                   onClick={() => setMenuOpen(false)}

@@ -1,16 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../../lib/api";
 import { useAuth } from "../../context/AuthContext";
 import { goBack } from "../../lib/goBack";
 import { can, isOwner } from "../../lib/permissions";
 import { thaiDateShort } from "../../lib/siteSurvey";
-import { folderPhotoUrl, kindOf, PHOTO_KINDS, photoDay, photoTime, safeName, uploadShot, zipFolder, type FolderPhoto, type PhotoFolder, type PhotoKind, type Shot } from "../../lib/photoFolders";
+import { folderPhotoUrl, kindOf, PHOTO_KINDS, photoDay, photoTag, photoTime, safeName, uploadShot, zipFolder, type FolderPhoto, type PhotoFolder, type PhotoKind, type Shot } from "../../lib/photoFolders";
 import { ImageViewer } from "../chat/ImageViewer";
 import { saveFile } from "../chat/mediaActions";
+import { useShotQueue } from "../../lib/useShotQueue";
+import FailedShots from "./FailedShots";
 import StampCamera from "./StampCamera";
-
-type Pending = Shot & { failed?: string };
 
 // จำประเภทงานที่เลือกล่าสุดไว้ในเครื่อง (ช่างติดตั้งไม่ต้องกดเลือกใหม่ทุกครั้ง)
 const KIND_KEY = "photo-kind";
@@ -32,7 +32,6 @@ export default function PhotoFolderPage() {
   const back = job ? `/appointments/${job}/edit` : can(staff, "photos.use") ? "/photos" : "/appointments";
   const [folder, setFolder] = useState<PhotoFolder | null>(null);
   const [photos, setPhotos] = useState<FolderPhoto[]>([]);
-  const [pending, setPending] = useState<Pending[]>([]);
   const [error, setError] = useState("");
   const [camera, setCamera] = useState(false);
   const [kind, setKind] = useState<PhotoKind>(() => kindOf(params.get("kind") as PhotoKind)?.key ?? savedKind());
@@ -53,57 +52,20 @@ export default function PhotoFolderPage() {
       .catch((e) => setError(e instanceof ApiError ? e.message : "โหลดไม่สำเร็จ"));
   }, [id]);
 
-  // ส่งรูปทีละใบอยู่เบื้องหลัง ถ่ายต่อได้เลย — ส่งไม่ผ่านจะค้างไว้ให้กดส่งใหม่
-  const queue = useRef<Shot[]>([]);
-  const sending = useRef(false);
-  const send = useCallback(async () => {
-    if (sending.current) return;
-    sending.current = true;
-    for (let s = queue.current.shift(); s; s = queue.current.shift()) {
-      const shot = s;
-      try {
-        const photo = await uploadShot(id, shot);
-        setPhotos((l) => (l.some((p) => p.id === photo.id) ? l : [photo, ...l]));
-        setPending((l) => l.filter((p) => p.key !== shot.key));
-      } catch (e) {
-        const msg = e instanceof TypeError ? "ไม่มีสัญญาณเน็ต" : e instanceof Error ? e.message : "ส่งไม่สำเร็จ";
-        setPending((l) => l.map((p) => (p.key === shot.key ? { ...p, failed: msg } : p)));
-      }
-    }
-    sending.current = false;
-  }, [id]);
-
+  const { pending, failed, add, retry, canLeave } = useShotQueue(async (s: Shot) => {
+    const photo = await uploadShot(id, s);
+    setPhotos((l) => (l.some((p) => p.id === photo.id) ? l : [photo, ...l]));
+  });
   function onShot(s: Shot) {
     setLastUrl(s.url);
-    setPending((l) => [s, ...l]);
-    queue.current.push(s);
-    void send();
+    add(s);
   }
-  const failed = pending.filter((p) => p.failed);
-  const failedRef = useRef(failed);
-  failedRef.current = failed;
-  const retry = useCallback(() => {
-    const again = failedRef.current.filter((p) => !queue.current.some((s) => s.key === p.key));
-    if (!again.length) return;
-    queue.current.push(...again);
-    setPending((l) => l.map((p) => (again.some((a) => a.key === p.key) ? { ...p, failed: undefined } : p)));
-    void send();
-  }, [send]);
-
+  // รูปที่โหลดไม่ขึ้นตอนเน็ตหลุด ให้โหลดใหม่
   useEffect(() => {
-    const onOnline = () => {
-      setNet((n) => n + 1); // รูปที่โหลดไม่ขึ้นตอนเน็ตหลุด ให้โหลดใหม่
-      retry();
-    };
+    const onOnline = () => setNet((n) => n + 1);
     window.addEventListener("online", onOnline);
     return () => window.removeEventListener("online", onOnline);
-  }, [retry]);
-  useEffect(() => {
-    if (!pending.length) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [pending.length]);
+  }, []);
 
   const fail = (e: unknown, msg: string) => window.alert(e instanceof Error ? e.message : msg);
 
@@ -180,7 +142,7 @@ export default function PhotoFolderPage() {
         <Link
           to={back}
           onClick={(e) => {
-            const stay = pending.length > 0 && !window.confirm("ยังมีรูปที่ส่งไม่เสร็จ ออกแล้วรูปที่ส่งไม่ผ่านจะหาย ออกเลยไหม?");
+            const stay = !canLeave();
             if (!stay && !job) return;
             e.preventDefault();
             if (!stay) goBack(nav, back); // มาจากนัด = ถอยกลับ ไม่เปิดหน้านัดซ้อนอีกชั้น
@@ -233,16 +195,7 @@ export default function PhotoFolderPage() {
         )}
       </div>
 
-      {failed.length > 0 && (
-        <div className="flex items-center gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
-          <span className="flex-1">
-            ยังไม่ได้ส่ง {failed.length} รูป ({failed[0].failed}) — อย่าเพิ่งปิดแอป
-          </span>
-          <button type="button" onClick={retry} className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium">
-            ส่งใหม่
-          </button>
-        </div>
-      )}
+      <FailedShots failed={failed} onRetry={retry} />
       {pending.length > 0 && (
         <div className={grid}>
           {pending.map((p) => (
@@ -278,7 +231,7 @@ export default function PhotoFolderPage() {
           <div className={grid}>
             {list.map((p) => (
               <button key={p.id} type="button" onClick={() => setViewId(p.id)} className="relative aspect-square overflow-hidden rounded-lg bg-gray-200">
-                {p.kind && <span className="absolute left-1 top-1 rounded bg-black/60 px-1.5 py-0.5 text-[11px] text-white">{kindOf(p.kind)?.short}</span>}
+                {photoTag(p) && <span className="absolute left-1 top-1 max-w-[90%] truncate rounded bg-black/60 px-1.5 py-0.5 text-[11px] text-white">{photoTag(p)}</span>}
                 <img key={net} src={folderPhotoUrl(p)} alt={`รูปเวลา ${new Date(p.taken_at).toLocaleTimeString("th-TH")}`} loading="lazy" className="h-full w-full object-cover" />
               </button>
             ))}

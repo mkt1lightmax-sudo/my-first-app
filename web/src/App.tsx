@@ -3,6 +3,7 @@ import { AuthProvider } from './context/AuthContext'
 import SiteSurveyListPage from './pages/siteSurveys/SiteSurveyListPage'
 import PhotoFoldersPage from './pages/photos/PhotoFoldersPage'
 import PhotoFolderPage from './pages/photos/PhotoFolderPage'
+import SpotChecklistPage from './pages/photos/SpotChecklistPage'
 import SiteSurveyPage from './pages/siteSurveys/SiteSurveyPage'
 import ProtectedRoute, { RequirePermission } from './components/ProtectedRoute'
 import Layout from './components/Layout'
@@ -48,6 +49,7 @@ function App() {
               <Route path="/appointments" element={<AppointmentsListPage />} />
               <Route path="/appointments/new" element={<RequirePermission permission="appointments.create"><AppointmentFormPage /></RequirePermission>} />
               <Route path="/appointments/:id/edit" element={<AppointmentFormPage />} />
+              <Route path="/appointments/:id/photos" element={<SpotChecklistPage />} />
               <Route path="/calendar" element={<CalendarPage />} />
               <Route path="/time-off" element={<TimeOffPage />} />
               <Route path="/staff" element={<StaffListPage />} />
@@ -57,7 +59,7 @@ function App() {
               <Route path="/quotes/settings" element={<QuoteSettingsPage />} />
               <Route path="/photos" element={<RequirePermission permission="photos.use"><PhotoFoldersPage /></RequirePermission>} />
               <Route path="/photos/:id" element={<PhotoFolderPage />} />
-              <Route path="/site-surveys" element={<SiteSurveyListPage />} />
+              <Route path="/site-surveys" element={<RequirePermission permission="photos.use"><SiteSurveyListPage /></RequirePermission>} />
               <Route path="/site-surveys/:id" element={<SiteSurveyPage />} />
               <Route path="/quotes" element={<RequirePermission permission="quotes.view"><QuoteListPage /></RequirePermission>} />
               <Route path="/quotes/new" element={<RequirePermission permission="quotes.create"><QuoteFormPage /></RequirePermission>} />

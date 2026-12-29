@@ -2,15 +2,15 @@
 
 export type SlotDef = { key: string; label: string; count: number; optional?: boolean; drawing?: boolean };
 
-// ต้องตรงกับ SLOTS ใน server/routes/siteSurveys.js — เรียงตามหน้ารูปในแบบฟอร์ม
+// ต้องตรงกับ SLOTS ใน server/lib/photoSpots.js — เรียงตามหน้ารูปในแบบฟอร์ม
 export const SLOTS: SlotDef[] = [
   { key: "inv", label: "บริเวณจุดติดตั้งอินเวอร์เตอร์", count: 2 },
   { key: "box", label: "ตู้ไฟฟ้า (เดิม)", count: 2 },
   { key: "exl", label: "จุดติดตั้งกันย้อน (EXL)", count: 2 },
   { key: "roof", label: "ภาพถ่ายบริเวณจุดวางแผงเซลล์แสงอาทิตย์", count: 2 },
   { key: "layoutPanel", label: "Layout ระบุตำแหน่งแผงเซลล์แสงอาทิตย์ จุดติดตั้งอินเวอร์เตอร์ และอื่น ๆ", count: 1, drawing: true },
-  { key: "layoutMdb", label: "Layout ระบุผังการเชื่อมต่อ MDB, TR และมิเตอร์ (เดิม)", count: 1, drawing: true },
-  { key: "frame", label: "โครงหลังคา", count: 2 },
+  { key: "layoutMdb", label: "Layout ระบุผังการเชื่อมต่อ MDB, TR และมิเตอร์ (เดิม)", count: 2, drawing: true },
+  { key: "frame", label: "โครงสร้างหลังคา", count: 2 },
   { key: "dc", label: "แนวเดินราง DC", count: 1 },
   { key: "ac", label: "แนวเดินราง AC", count: 1 },
   { key: "ladder", label: "บริเวณติดตั้งบันได (ถ้ามี)", count: 1, optional: true },
@@ -62,7 +62,10 @@ export function thaiDateShort(d: Date) {
   return `${d.getDate()} ${TH_MONTHS[d.getMonth()]} ${d.getFullYear() + 543} · ${TH_DAYS[d.getDay()]}`;
 }
 
-export class PortraitError extends Error {}
+// แนวรูปที่ต้องถ่าย (ไม่กำหนด = แนวไหนก็ได้)
+export type Orient = "landscape" | "portrait";
+export const ORIENT_LABEL: Record<Orient, string> = { landscape: "แนวนอน", portrait: "แนวตั้ง" };
+export const wrongOrient = (w: number, h: number, orient?: Orient) => (orient === "landscape" && h > w) || (orient === "portrait" && w > h);
 
 // tag = คำนำหน้าบรรทัดล่างสุด เช่น "สำรวจ"
 export type StampInfo = { at: Date; fix: Fix; address: string; customer: string; staff: string; tag?: string; gpsText?: string };
@@ -100,11 +103,11 @@ export const PHOTO_MAX = 1600;
 export const toJpeg = (c: HTMLCanvasElement) =>
   new Promise<Blob>((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error("แปลงรูปไม่สำเร็จ"))), "image/jpeg", 0.82));
 
-export async function stampPhoto(file: File, info: StampInfo | null, allowPortrait = false): Promise<Blob> {
+export async function stampPhoto(file: File, info: StampInfo | null, orient?: Orient): Promise<Blob> {
   const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
-  if (info && !allowPortrait && bmp.height > bmp.width) {
+  if (orient && wrongOrient(bmp.width, bmp.height, orient)) {
     bmp.close();
-    throw new PortraitError("ต้องถ่ายรูปแนวนอน (ตามคู่มือ) — หมุนมือถือแล้วถ่ายใหม่");
+    throw new Error(`ต้องถ่ายรูป${ORIENT_LABEL[orient]} — หมุนมือถือแล้วถ่ายใหม่`);
   }
   const k = Math.min(1, PHOTO_MAX / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas");

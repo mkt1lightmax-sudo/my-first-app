@@ -4,6 +4,7 @@ const { requireAuth } = require("../middleware/auth");
 const { can, requirePermission, requireOwner } = require("../lib/permissions");
 const slots = require("../lib/surveySlots");
 const location = require("../lib/location");
+const { SPOTS, slotsMissing } = require("../lib/photoSpots");
 
 const router = express.Router();
 
@@ -337,6 +338,18 @@ router.get("/", requireAuth, async (req, res) => {
   res.json({ ok: true, appointments: result.rows });
 });
 
+// นัดสำรวจ: ถ่ายครบกี่จุดจาก 16 / ภาคผนวก ข ขาดกี่รูป
+async function surveyPhotoProgress(a) {
+  const f = await query(
+    `SELECT pf.spots_na, ARRAY(SELECT DISTINCT p.spot FROM folder_photos p WHERE p.folder_id = pf.id AND p.spot IS NOT NULL) AS shot
+     FROM photo_folders pf WHERE pf.appointment_id = $1 OR pf.survey_id = $2 ORDER BY (pf.appointment_id = $1) IS TRUE DESC LIMIT 1`,
+    [a.id, a.survey_id]
+  );
+  const done = new Set([...(f.rows[0]?.shot || []), ...(f.rows[0]?.spots_na || [])]);
+  const s = await query("SELECT photos FROM site_surveys WHERE appointment_id = $1", [a.id]);
+  return { spotsDone: SPOTS.filter((k) => done.has(k)).length, spotsTotal: SPOTS.length, formMissing: slotsMissing(s.rows[0]?.photos) };
+}
+
 router.get("/:id", requireAuth, async (req, res) => {
   const result = await query(
     `SELECT a.*, s.name AS assigned_staff_name, s.role AS assigned_staff_role,
@@ -364,7 +377,9 @@ router.get("/:id", requireAuth, async (req, res) => {
   const canUpdateLocation = a.survey_id
     ? await location.canUpdateSurveyLocation(req.staff, a.survey_id)
     : can(req.staff, "location.update") || isMyJob(req.staff, a);
-  res.json({ ok: true, appointment: a, canUpdateLocation, canUsePhotos: can(req.staff, "photos.use") || isMyJob(req.staff, a) });
+  const canUsePhotos = can(req.staff, "photos.use") || isMyJob(req.staff, a);
+  const photoProgress = canUsePhotos && a.type === "site_survey" ? await surveyPhotoProgress(a) : null;
+  res.json({ ok: true, appointment: a, canUpdateLocation, canUsePhotos, photoProgress });
 });
 
 // อัปเดตตำแหน่งหน้างาน — ผูกกับลูกค้า = อัปเดตที่ลูกค้า (ทุกนัดของลูกค้าใช้ตำแหน่งเดียวกัน)

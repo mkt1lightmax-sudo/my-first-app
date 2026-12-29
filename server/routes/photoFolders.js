@@ -7,6 +7,7 @@ const { query } = require("../db/pool");
 const { requireAuth } = require("../middleware/auth");
 const { can, requirePermission, requireOwner } = require("../lib/permissions");
 const photoStore = require("../lib/photoStore");
+const { SPOTS, MY_JOB, myIds } = require("../lib/photoSpots");
 
 const router = express.Router();
 router.use(requireAuth);
@@ -23,9 +24,6 @@ const coord = (v, max) => {
   return v !== undefined && v !== "" && Number.isFinite(n) && Math.abs(n) <= max ? n : null;
 };
 const notFound = (res) => res.status(404).json({ ok: false, error: "ไม่พบโฟลเดอร์" });
-// $1 = คนที่ใช้งาน + คนที่ฝากงานไว้วันนี้
-const MY_JOB = "(a.assigned_staff_id = ANY($1::int[]) OR a.co_staff_ids && $1::int[])";
-const myIds = (staff) => [staff.id, ...(staff.coveringIds || [])];
 // โฟลเดอร์ที่คนนี้เปิดได้ — ไม่มีสิทธิ์ = เหมือนไม่มีโฟลเดอร์
 async function findFolder(id, staff) {
   const f = (await query("SELECT * FROM photo_folders WHERE id = $1", [toId(id)])).rows[0];
@@ -33,7 +31,7 @@ async function findFolder(id, staff) {
   const mine = await query(`SELECT 1 FROM appointments a WHERE ${MY_JOB} AND (a.id = $2 OR a.survey_id = $3) LIMIT 1`, [myIds(staff), f.appointment_id, f.survey_id]);
   return mine.rows[0] ? f : undefined;
 }
-const PHOTO_COLS = "id, taken_at, lat, lng, bytes, kind";
+const PHOTO_COLS = "id, taken_at, lat, lng, bytes, kind, spot, (SELECT s.name FROM staff s WHERE s.id = created_by) AS by_name";
 const KINDS = ["survey", "installed", "checkin"]; // ตรงกับ PHOTO_KINDS ใน web/src/lib/photoFolders.ts
 
 router.get("/", seeAll, async (req, res) => {
@@ -125,6 +123,19 @@ router.put("/:id", async (req, res) => {
   res.json({ ok: true, folder: r.rows[0] });
 });
 
+// จุดที่หน้างานไม่มี (เช่น ไม่มีบันได) — body: { spot, na }
+router.put("/:id/spots", async (req, res) => {
+  const folder = await findFolder(req.params.id, req.staff);
+  if (!folder) return notFound(res);
+  const spot = String(req.body?.spot || "");
+  if (!SPOTS.includes(spot)) return res.status(400).json({ ok: false, error: "จุดถ่ายรูปไม่ถูกต้อง" });
+  const r = await query(
+    `UPDATE photo_folders SET spots_na = array_remove(spots_na, $2::text) || CASE WHEN $3::boolean THEN ARRAY[$2::text] ELSE '{}'::text[] END WHERE id = $1 RETURNING spots_na`,
+    [folder.id, spot, Boolean(req.body?.na)]
+  );
+  res.json({ ok: true, spots_na: r.rows[0].spots_na });
+});
+
 router.delete("/:id", requireOwner, async (req, res) => {
   const folder = await findFolder(req.params.id, req.staff);
   if (!folder) return notFound(res);
@@ -134,7 +145,7 @@ router.delete("/:id", requireOwner, async (req, res) => {
   res.json({ ok: true });
 });
 
-// รูป 1 ใบ (ประทับเวลาแล้วจากมือถือ) — key กันรูปซ้ำเวลาเน็ตหลุดแล้วส่งใหม่
+// รูป 1 ใบ (ประทับเวลาแล้วจากมือถือ — ยกเว้นมี spot = รูปสะอาดของรายการ 16 จุด) — key กันรูปซ้ำเวลาเน็ตหลุดแล้วส่งใหม่
 router.post("/:id/photos", express.raw({ type: "image/jpeg", limit: MAX_PHOTO_BYTES }), async (req, res) => {
   const folder = await findFolder(req.params.id, req.staff);
   if (!folder) return notFound(res);
@@ -153,9 +164,9 @@ router.post("/:id/photos", express.raw({ type: "image/jpeg", limit: MAX_PHOTO_BY
   const takenAt = Number.isNaN(at.getTime()) ? new Date() : at;
   const path = await photoStore.save(`photo-folders/${folder.id}/${takenAt.getTime()}.jpg`, req.body, "image/jpeg");
   const r = await query(
-    `INSERT INTO folder_photos (folder_id, client_key, path, bytes, taken_at, lat, lng, created_by, kind)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (client_key) DO NOTHING RETURNING ${PHOTO_COLS}`,
-    [folder.id, key, path, req.body.length, takenAt.toISOString(), coord(req.query.lat, 90), coord(req.query.lng, 180), req.staff.id, KINDS.includes(req.query.kind) ? req.query.kind : null]
+    `INSERT INTO folder_photos (folder_id, client_key, path, bytes, taken_at, lat, lng, created_by, kind, spot)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (client_key) DO NOTHING RETURNING ${PHOTO_COLS}`,
+    [folder.id, key, path, req.body.length, takenAt.toISOString(), coord(req.query.lat, 90), coord(req.query.lng, 180), req.staff.id, KINDS.includes(req.query.kind) ? req.query.kind : null, SPOTS.includes(req.query.spot) ? req.query.spot : null]
   );
   if (!r.rows[0]) await photoStore.remove(path);
   await query("UPDATE photo_folders SET updated_at = now() WHERE id = $1", [folder.id]);

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../../lib/api";
+import { useAuth } from "../../context/AuthContext";
+import { isOwner } from "../../lib/permissions";
 import type { Engineer, SiteSettings } from "../../lib/siteSurvey";
 
 type Row = { id: number; status: string; customer_name: string | null; survey_date: string | null; updated_at: string; photo_count: number };
@@ -10,6 +12,7 @@ const input = "w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:
 
 export default function SiteSurveyListPage() {
   const nav = useNavigate();
+  const { staff } = useAuth();
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState("");
   const [q, setQ] = useState("");
@@ -54,9 +57,11 @@ export default function SiteSurveyListPage() {
           <h1 className="text-lg font-bold text-gray-900">สำรวจหน้างาน</h1>
           <p className="text-xs text-gray-500">รายงานการสำรวจ ภาคผนวก ข (โครงการโซลาร์ภาคประชาชน)</p>
         </div>
-        <button type="button" onClick={() => setShowSettings((s) => !s)} className="rounded-lg border px-3 py-1.5 text-xs text-gray-700">
-          ⚙ ตั้งค่า
-        </button>
+        {isOwner(staff) && (
+          <button type="button" onClick={() => setShowSettings((s) => !s)} className="rounded-lg border px-3 py-1.5 text-xs text-gray-700">
+            ⚙ ตั้งค่า
+          </button>
+        )}
       </div>
       {showSettings && <SettingsCard />}
       {error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}

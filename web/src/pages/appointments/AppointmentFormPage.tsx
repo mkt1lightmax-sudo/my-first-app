@@ -82,6 +82,7 @@ export default function AppointmentFormPage() {
   const [canUpdateLocation, setCanUpdateLocation] = useState(false);
   const [canUsePhotos, setCanUsePhotos] = useState(false);
   const [openingPhotos, setOpeningPhotos] = useState(false);
+  const [progress, setProgress] = useState<{ spotsDone: number; spotsTotal: number; formMissing: number } | null>(null); // นัดสำรวจเท่านั้น
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [staffIds, setStaffIds] = useState<string[]>([]); // คนแรก = ผู้รับผิดชอบหลัก ที่เหลือไปด้วยกัน (เฉพาะงานสำรวจ)
@@ -130,10 +131,11 @@ export default function AppointmentFormPage() {
 
   useEffect(() => {
     if (!isEditing) return;
-    api.get<{ ok: true; appointment: Appointment; canUpdateLocation: boolean; canUsePhotos: boolean }>(`/appointments/${id}`).then((d) => {
+    api.get<{ ok: true; appointment: Appointment; canUpdateLocation: boolean; canUsePhotos: boolean; photoProgress: typeof progress }>(`/appointments/${id}`).then((d) => {
       const a = d.appointment;
       setCanUpdateLocation(d.canUpdateLocation);
       setCanUsePhotos(d.canUsePhotos);
+      setProgress(d.photoProgress);
       setType(a.type);
       setCategory(a.category || "โซลาร์");
       setSurveyId(a.survey_id ? String(a.survey_id) : "");
@@ -277,6 +279,19 @@ export default function AppointmentFormPage() {
     }
   }
 
+  // เปิดแบบสำรวจ ภาคผนวก ข ของนัดนี้ (ยังไม่มีก็สร้างให้ ดึงชื่อ เบอร์ ที่อยู่จากนัด)
+  async function openForm() {
+    if (!loaded) return;
+    setOpeningPhotos(true);
+    try {
+      const r = await api.post<{ id: number }>(`/site-surveys/for-appointment/${loaded.id}`, {});
+      navigate(`/site-surveys/${r.id}?job=${loaded.id}`);
+    } catch (err) {
+      window.alert(err instanceof ApiError ? err.message : "เปิดแบบสำรวจไม่สำเร็จ");
+      setOpeningPhotos(false);
+    }
+  }
+
   async function closeJob(next: "completed" | "cancelled") {
     if (!loaded) return;
     const label = next === "completed" ? "เสร็จสิ้น" : "ยกเลิก";
@@ -352,15 +367,23 @@ export default function AppointmentFormPage() {
       )}
 
       {loaded && canUsePhotos && loaded.status !== "cancelled" && (
-        <button
-          type="button"
-          onClick={openPhotos}
-          disabled={openingPhotos}
-          className="mb-4 flex w-full items-center justify-between rounded-2xl border bg-white px-4 py-3 text-sm hover:bg-gray-50 disabled:opacity-60"
-        >
-          <span className="font-medium text-brand-navy">{openingPhotos ? "กำลังเปิด…" : "📷 ถ่ายรูปหน้างาน"}</span>
-          <span className="text-xs text-gray-500">{loaded.photo_count ? `มีแล้ว ${loaded.photo_count} รูป` : "ยังไม่มีรูป"} ›</span>
-        </button>
+        <div className="mb-4 divide-y overflow-hidden rounded-2xl border bg-white">
+          {(progress
+            ? [
+                { label: "📷 รายการภาพหน้างาน", note: `${progress.spotsDone}/${progress.spotsTotal} จุด`, ok: progress.spotsDone === progress.spotsTotal, open: () => navigate(`/appointments/${loaded.id}/photos`) },
+                { label: "📋 แบบสำรวจ ภาคผนวก ข", note: progress.formMissing ? `ขาด ${progress.formMissing} รูป` : "รูปครบ", ok: !progress.formMissing, open: openForm },
+              ]
+            : [{ label: "📷 ถ่ายรูปหน้างาน", note: loaded.photo_count ? `มีแล้ว ${loaded.photo_count} รูป` : "ยังไม่มีรูป", ok: false, open: openPhotos }]
+          ).map((b) => (
+            <button key={b.label} type="button" onClick={b.open} disabled={openingPhotos} className="flex w-full items-center justify-between px-4 py-3 text-sm hover:bg-gray-50 disabled:opacity-60">
+              <span className="font-medium text-brand-navy">{b.label}</span>
+              <span className={`text-xs ${b.ok ? "font-medium text-[#4C6B57]" : "text-gray-500"}`}>
+                {b.ok && "✓ "}
+                {b.note} ›
+              </span>
+            </button>
+          ))}
+        </div>
       )}
 
       {readOnly && (

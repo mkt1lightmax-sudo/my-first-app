@@ -1,7 +1,8 @@
 import type { AppointmentType } from "./appointments";
-import type { Fix } from "./siteSurvey";
+import { spotLabel } from "./photoSpots";
+import type { Fix, SitePhotos } from "./siteSurvey";
 
-export type PhotoFolder = { id: number; survey_id: number | null; name: string; address: string };
+export type PhotoFolder = { id: number; survey_id: number | null; name: string; address: string; spots_na?: string[] };
 // ประเภทงาน — เลือกในกล้องก่อนถ่าย ขึ้นบนรูปด้วย (ตรงกับ KINDS ใน server/routes/photoFolders.js)
 export type PhotoKind = "survey" | "installed" | "checkin";
 export const PHOTO_KINDS: { key: PhotoKind; label: string; short: string }[] = [
@@ -14,8 +15,8 @@ export const kindOf = (k: PhotoKind | null | undefined) => PHOTO_KINDS.find((x) 
 // ประเภทรูปเริ่มต้นตามประเภทนัด (เปลี่ยนในกล้องได้)
 export const KIND_FOR_JOB: Record<AppointmentType, PhotoKind> = { site_survey: "survey", installation: "installed", presentation: "checkin" };
 
-export type FolderPhoto = { id: number; kind: PhotoKind | null; taken_at: string; lat: number | null; lng: number | null; bytes: number };
-export type Shot = { key: string; blob: Blob; url: string; at: Date; fix: Fix; kind?: PhotoKind };
+export type FolderPhoto = { id: number; kind: PhotoKind | null; spot?: string | null; by_name?: string | null; taken_at: string; lat: number | null; lng: number | null; bytes: number };
+export type Shot = { key: string; blob: Blob; url: string; at: Date; fix: Fix; kind?: PhotoKind; stamped?: Blob; spot?: string };
 
 export const folderPhotoUrl = (p: { id: number }) => `/api/photo-folders/photo/${p.id}`;
 
@@ -24,23 +25,33 @@ export const photoDay = (d: Date) => `${d.getFullYear() + 543}-${two(d.getMonth(
 export const photoTime = (d: Date) => `${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
 export const safeName = (s: string) => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ").trim().slice(0, 80) || "รูปหน้างาน";
 
-export async function uploadShot(folderId: number, s: Shot): Promise<FolderPhoto> {
+// ป้ายบนรูป: จุดที่ถ่าย (รูปสะอาด) หรือประเภทงาน (รูปมี Time Stamp)
+export const photoTag = (p: FolderPhoto) => spotLabel(p.spot) ?? kindOf(p.kind)?.short;
+
+async function sendJpeg<T>(url: string, s: Shot, blob: Blob, extra: Record<string, string | undefined>): Promise<T> {
   const q = new URLSearchParams({ key: s.key, at: s.at.toISOString() });
-  if (s.kind) q.set("kind", s.kind);
+  for (const [k, v] of Object.entries(extra)) if (v) q.set(k, v);
   if (s.fix) {
     q.set("lat", String(s.fix.lat));
     q.set("lng", String(s.fix.lng));
   }
-  const res = await fetch(`/api/photo-folders/${folderId}/photos?${q}`, {
+  const res = await fetch(`${url}?${q}`, {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "image/jpeg" },
-    body: s.blob,
+    body: blob,
   });
   const data = await res.json().catch(() => null);
-  if (!res.ok || !data?.photo) throw new Error(data?.error || "ส่งรูปไม่สำเร็จ");
-  return data.photo;
+  if (!res.ok || !data?.ok) throw new Error(data?.error || "ส่งรูปไม่สำเร็จ");
+  return data;
 }
+
+export const uploadShot = async (folderId: number, s: Shot) =>
+  (await sendJpeg<{ photo: FolderPhoto }>(`/api/photo-folders/${folderId}/photos`, s, s.blob, { kind: s.kind, spot: s.spot })).photo;
+
+// รูปมี Time Stamp → ช่องว่างช่องแรกในภาคผนวก ข ของนัดนี้ (เต็มแล้วเซิร์ฟเวอร์ไม่เขียนทับ)
+export const uploadFormShot = async (jobId: number, slot: string, s: Shot) =>
+  (await sendJpeg<{ photos: SitePhotos }>(`/api/site-surveys/for-appointment/${jobId}/photos`, s, s.stamped!, { slot })).photos;
 
 // รวมรูปทั้งโฟลเดอร์เป็น ZIP: ชื่อลูกค้า/2569-12-22/123005-ติดตั้งเสร็จ.jpg
 export async function zipFolder(name: string, photos: FolderPhoto[], onProgress: (done: number) => void): Promise<File> {
@@ -52,7 +63,7 @@ export async function zipFolder(name: string, photos: FolderPhoto[], onProgress:
     const res = await fetch(folderPhotoUrl(p), { credentials: "include" });
     if (!res.ok) throw new Error("โหลดรูปไม่ครบ ลองใหม่อีกครั้ง");
     const d = new Date(p.taken_at);
-    const base = `${root}/${photoDay(d)}/${photoTime(d)}${p.kind ? `-${kindOf(p.kind)?.short}` : ""}`;
+    const base = `${root}/${photoDay(d)}/${photoTime(d)}${photoTag(p) ? `-${safeName(photoTag(p)!)}` : ""}`;
     let path = `${base}.jpg`;
     for (let i = 2; path in files; i++) path = `${base}-${i}.jpg`;
     files[path] = new Uint8Array(await res.arrayBuffer());

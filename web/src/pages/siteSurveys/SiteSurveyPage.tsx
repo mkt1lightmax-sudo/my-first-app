@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import { api, ApiError } from "../../lib/api";
 import {
@@ -12,15 +12,19 @@ import {
   type Fix,
   type SiteJob,
   type SiteSettings,
+  type SiteSig,
   type SlotDef,
 } from "../../lib/siteSurvey";
 import { printSiteSurvey } from "../../lib/siteSurveyPaper";
+import { can, isOwner } from "../../lib/permissions";
+import { goBack } from "../../lib/goBack";
 import SignaturePad from "./SignaturePad";
 import StampCamera from "../photos/StampCamera";
 import { ImageViewer } from "../chat/ImageViewer";
 import { photoDay, photoTime, safeName, type Shot } from "../../lib/photoFolders";
 
 type Company = { name?: string; address?: string; phone?: string };
+type Patch = { data?: Record<string, string>; sig?: Record<string, SiteSig | null>; status?: SiteJob["status"] };
 const input = "w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-brand-navy focus:outline-none";
 const card = "rounded-2xl border bg-white p-4";
 
@@ -28,6 +32,10 @@ export default function SiteSurveyPage() {
   const { id } = useParams();
   const nav = useNavigate();
   const { staff } = useAuth();
+  const owner = isOwner(staff); // ลบใบ / ลบรูป: เจ้าของเท่านั้น (คนอื่นกดถ่ายใหม่แทน)
+  const [params] = useSearchParams();
+  const fromJob = Number(params.get("job")) || 0;
+  const back = fromJob ? `/appointments/${fromJob}/edit` : can(staff, "photos.use") ? "/site-surveys" : "/appointments";
   const [job, setJob] = useState<SiteJob | null>(null);
   const [settings, setSettings] = useState<SiteSettings | null>(null);
   const [company, setCompany] = useState<Company>({});
@@ -42,20 +50,18 @@ export default function SiteSurveyPage() {
   const [camera, setCamera] = useState<{ slot: SlotDef; idx: number } | null>(null);
   const [viewId, setViewId] = useState<number | null>(null);
   const drawRef = useRef<HTMLInputElement>(null);
-  const dirty = useRef(false);
+  const patch = useRef<Patch | null>(null); // สิ่งที่แก้แล้วยังไม่ได้บันทึก
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useEffect(() => {
     api
-      .get<{ job: SiteJob; settings: SiteSettings }>(`/site-surveys/${id}`)
+      .get<{ job: SiteJob; settings: SiteSettings; company: Company }>(`/site-surveys/${id}`)
       .then((r) => {
         setJob(r.job);
         setSettings(r.settings);
+        setCompany(r.company);
       })
       .catch((e) => setError(e instanceof ApiError ? e.message : "โหลดไม่สำเร็จ"));
-    api
-      .get<{ settings: { company: Company } | null }>("/quotes/settings")
-      .then((r) => setCompany(r.settings?.company || {}))
-      .catch(() => {});
     // ขอพิกัดไว้ก่อน (ถามสิทธิ์ครั้งแรก) — ใช้ประทับบนรูป
     getFix().then((f) => {
       setFix(f);
@@ -63,33 +69,52 @@ export default function SiteSurveyPage() {
     });
   }, [id]);
 
-  // บันทึกอัตโนมัติ 1.5 วิหลังแก้ข้อมูล
-  useEffect(() => {
-    if (!job || !dirty.current) return;
+  // บันทึกอัตโนมัติ 1.5 วิหลังแก้ — ส่งเฉพาะช่องที่แก้ (2 คนกรอกใบเดียวกันได้ ไม่ทับกัน) ส่งไม่ผ่านเก็บไว้ส่งรอบถัดไป
+  const save = useCallback(async () => {
+    const p = patch.current;
+    if (!p) return;
+    patch.current = null;
     setSaved("saving");
-    const h = setTimeout(async () => {
-      try {
-        await api.put(`/site-surveys/${job.id}`, { data: job.data, sig: job.sig, status: job.status });
-        dirty.current = false;
-        setSaved("saved");
-      } catch (e) {
-        setError(e instanceof ApiError ? e.message : "บันทึกไม่สำเร็จ");
-        setSaved("idle");
-      }
-    }, 1500);
-    return () => clearTimeout(h);
-  }, [job]);
+    try {
+      await api.put(`/site-surveys/${id}`, p);
+      setSaved(patch.current ? "saving" : "saved");
+      setError("");
+    } catch (e) {
+      const newer = patch.current as Patch | null;
+      patch.current = { ...p, ...newer, data: { ...p.data, ...newer?.data }, sig: { ...p.sig, ...newer?.sig } };
+      setError(e instanceof ApiError ? e.message : "บันทึกไม่สำเร็จ (ไม่มีสัญญาณเน็ต) — อย่าเพิ่งปิดหน้านี้ จะลองใหม่เมื่อเน็ตกลับมา");
+      setSaved("idle");
+    }
+  }, [id]);
+  const change = (p: Patch) => {
+    patch.current = { ...patch.current, ...p, data: { ...patch.current?.data, ...p.data }, sig: { ...patch.current?.sig, ...p.sig } };
+    setSaved("saving");
+    clearTimeout(timer.current);
+    timer.current = setTimeout(save, 1500);
+  };
+  // ออกจากหน้า / สลับแอป / เน็ตกลับมา → บันทึกทันที ไม่รอ 1.5 วิ
+  useEffect(() => {
+    const now = () => void save();
+    window.addEventListener("online", now);
+    document.addEventListener("visibilitychange", now);
+    return () => {
+      window.removeEventListener("online", now);
+      document.removeEventListener("visibilitychange", now);
+      clearTimeout(timer.current);
+      now();
+    };
+  }, [save]);
 
   if (error && !job) return <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>;
   if (!job || !settings) return <p className="text-sm text-gray-500">กำลังโหลด…</p>;
   const d = job.data;
-  const set = (patch: Record<string, string>) => {
-    dirty.current = true;
-    setJob({ ...job, data: { ...job.data, ...patch } });
+  const set = (data: Record<string, string>) => {
+    change({ data });
+    setJob({ ...job, data: { ...job.data, ...data } });
   };
-  const setSig = (sig: SiteJob["sig"]) => {
-    dirty.current = true;
-    setJob({ ...job, sig });
+  const setSig = (role: "owner" | "engineer", sig: SiteSig | null) => {
+    change({ sig: { [role]: sig } });
+    setJob({ ...job, sig: { ...job.sig, [role]: sig ?? undefined } });
   };
 
   function shoot(slot: SlotDef, idx: number) {
@@ -176,9 +201,9 @@ export default function SiteSurveyPage() {
       <input ref={drawRef} type="file" accept="image/*" className="hidden" onChange={(e) => onDrawing(e.target.files?.[0])} />
 
       <div className="flex items-start gap-3">
-        <Link to="/site-surveys" className="mt-1 text-sm text-gray-500">
-          ←
-        </Link>
+        <button type="button" onClick={() => goBack(nav, back)} aria-label="กลับ" className="-ml-2 px-3 py-1 text-2xl leading-7 text-gray-600">
+          ‹
+        </button>
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-lg font-bold text-gray-900">{d.customerName || "-"}</h1>
           <p className="text-xs text-gray-500">
@@ -227,9 +252,11 @@ export default function SiteSurveyPage() {
                         <button type="button" disabled={busySlot !== null} onClick={() => shoot(s, i)} className="rounded-full bg-white/90 px-2 py-0.5 text-xs shadow">
                           ถ่ายใหม่
                         </button>
-                        <button type="button" onClick={() => removePhoto(s.key, i)} className="rounded-full bg-white/90 px-2 py-0.5 text-xs text-red-600 shadow">
-                          ✕
-                        </button>
+                        {owner && (
+                          <button type="button" onClick={() => removePhoto(s.key, i)} className="rounded-full bg-white/90 px-2 py-0.5 text-xs text-red-600 shadow">
+                            ✕
+                          </button>
+                        )}
                       </div>
                     </div>
                   ) : (
@@ -283,6 +310,14 @@ export default function SiteSurveyPage() {
         {row("2.1 รูปแบบการติดตั้ง", radio("installType", [["rooftop", "บนหลังคา"], ["ground", "บนพื้น"], ["floating", "บนแหล่งน้ำ"]]))}
         {text("area", "2.2 พื้นที่ติดตั้ง โดยประมาณ", "ตร.ม.", "decimal")}
         {row("2.3 ระบบ Solar เดิม", yn("existingSolar"))}
+        {d.existingSolar === "yes" && (
+          <div className="space-y-2 rounded-xl bg-gray-50 p-3">
+            {row("รูปแบบโครงการระบบ Solar เดิม", radio("oldType", [["epc", "EPC"], ["other", "อื่น ๆ"]]))}
+            {d.oldType === "other" && text("oldTypeOther", "ระบุ")}
+            {text("oldKwp", "ขนาดติดตั้งระบบ Solar เดิม", "kWp", "decimal")}
+            {text("oldPos", "จุดติดตั้งระบบ Solar เดิม")}
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-2">
           {text("roofAge", "อายุหลังคา", "ปี", "decimal")}
           {text("roofArea", "พื้นที่หลังคาจริง", "ตร.ม.", "decimal")}
@@ -297,7 +332,7 @@ export default function SiteSurveyPage() {
           "รูปทรงหลังคา",
           radio(
             "roofShape",
-            ["หน้าจั่ว", "ปั้นหยา", "เพิงหมาแหงน", "ทรงมะนิลา", "ทรงโมเดิร์น/แบน", "ผีเสื้อ", "other"].map((s) => [s, s === "other" ? "อื่นๆ" : s] as [string, string])
+            ["หน้าจั่ว", "ปั้นหยา", "เพิงหมาแหงน", "หลังคาโค้ง", "ทรงโมเดิร์น/แบน", "ผีเสื้อ", "other"].map((s) => [s, s === "other" ? "อื่นๆ" : s] as [string, string])
           )
         )}
         {d.roofShape === "other" && text("roofShapeOther", "รูปทรงอื่นๆ")}
@@ -335,7 +370,7 @@ export default function SiteSurveyPage() {
           title="ผู้ว่าจ้าง/เจ้าของ/ผู้แทน"
           sig={job.sig.owner}
           onSign={() => setSigning("owner")}
-          onClear={() => setSig({ ...job.sig, owner: undefined })}
+          onClear={() => setSig("owner", null)}
         />
         <div>
           <select className={input} value={engineerId} onChange={(e) => setEngineerId(e.target.value)}>
@@ -346,14 +381,14 @@ export default function SiteSurveyPage() {
               </option>
             ))}
           </select>
-          {!settings.engineers.length && <p className="mt-1 text-xs text-gray-500">ยังไม่มีรายชื่อวิศวกร — เพิ่มได้ที่ ⚙ ตั้งค่า ในหน้ารายการงาน</p>}
+          {!settings.engineers.length && <p className="mt-1 text-xs text-gray-500">ยังไม่มีรายชื่อวิศวกร — เจ้าของระบบเพิ่มได้ที่ ⚙ ตั้งค่า ในหน้ารายการงาน</p>}
         </div>
         <SigRow
           title="วิศวกรผู้ตรวจสอบ"
           sig={job.sig.engineer}
           disabled={!engineerId && !job.sig.engineer}
           onSign={() => setSigning("engineer")}
-          onClear={() => setSig({ ...job.sig, engineer: undefined })}
+          onClear={() => setSig("engineer", null)}
         />
       </section>
 
@@ -361,24 +396,28 @@ export default function SiteSurveyPage() {
         <button
           type="button"
           onClick={() => {
-            dirty.current = true;
-            setJob({ ...job, status: job.status === "done" ? "draft" : "done" });
+            const status = job.status === "done" ? "draft" : "done";
+            change({ status });
+            setJob({ ...job, status });
           }}
           className={`flex-1 rounded-xl py-3 text-sm font-semibold ${job.status === "done" ? "border" : "bg-green-600 text-white"}`}
         >
           {job.status === "done" ? "เปลี่ยนกลับเป็นร่าง" : "✓ สำรวจเสร็จแล้ว"}
         </button>
-        <button
-          type="button"
-          onClick={async () => {
-            if (!confirm("ลบงานสำรวจนี้ทั้งหมด รวมรูปถ่าย?")) return;
-            await api.delete(`/site-surveys/${job.id}`);
-            nav("/site-surveys");
-          }}
-          className="rounded-xl border border-red-200 px-4 text-sm text-red-600"
-        >
-          ลบงาน
-        </button>
+        {owner && (
+          <button
+            type="button"
+            onClick={async () => {
+              if (!confirm("ลบงานสำรวจนี้ทั้งหมด รวมรูปถ่าย?")) return;
+              patch.current = null;
+              await api.delete(`/site-surveys/${job.id}`);
+              nav(back, { replace: true });
+            }}
+            className="rounded-xl border border-red-200 px-4 text-sm text-red-600"
+          >
+            ลบงาน
+          </button>
+        )}
       </div>
 
       {camera && (
@@ -388,7 +427,7 @@ export default function SiteSurveyPage() {
           staff={staff?.name || ""}
           status={camera.slot.label}
           tag="สำรวจ"
-          landscapeOnly
+          orient="landscape"
           onShot={onShot}
           onClose={() => setCamera(null)}
         />
@@ -403,7 +442,7 @@ export default function SiteSurveyPage() {
             const at = new Date(x.photo.at);
             return `${safeName(d.customerName || "")}-${x.slot.key}-${photoDay(at)}-${photoTime(at)}.jpg`;
           }}
-          onDelete={(x) => void removePhoto(x.slot.key, x.idx)}
+          onDelete={owner ? (x) => void removePhoto(x.slot.key, x.idx) : undefined}
         />
       )}
       {signing && (
@@ -412,10 +451,10 @@ export default function SiteSurveyPage() {
           onCancel={() => setSigning(null)}
           onDone={(img) => {
             const at = new Date().toISOString();
-            if (signing === "owner") setSig({ ...job.sig, owner: { img, name: d.customerName || "", at } });
+            if (signing === "owner") setSig("owner", { img, name: d.customerName || "", at });
             else {
               const e = settings.engineers.find((x) => x.id === engineerId);
-              setSig({ ...job.sig, engineer: { img, name: e?.name || job.sig.engineer?.name || "", license: e?.license || job.sig.engineer?.license || "", at } });
+              setSig("engineer", { img, name: e?.name || job.sig.engineer?.name || "", license: e?.license || job.sig.engineer?.license || "", at });
             }
             setSigning(null);
           }}

@@ -40,7 +40,8 @@ export function siteSurveyHtml(job: SiteJob, settings: SiteSettings, company: Co
   const ck = (on: boolean, t: string) => `<span class="ck">${on ? "☑" : "☐"} ${esc(t)}</span>`;
   const yn = (k: string) => ck(d[k] === "yes", "มี") + ck(d[k] === "no", "ไม่มี");
   const utility = d.utility || settings.utility;
-  const shapes = ["หน้าจั่ว", "ปั้นหยา", "เพิงหมาแหงน", "ทรงมะนิลา", "ทรงโมเดิร์น/แบน", "ผีเสื้อ"];
+  const old = d.existingSolar === "yes";
+  const shapes = ["หน้าจั่ว", "ปั้นหยา", "เพิงหมาแหงน", "หลังคาโค้ง", "ทรงโมเดิร์น/แบน", "ผีเสื้อ"];
   const fig = (slotKey: string, i: number, label: string) => {
     const p = job.photos[slotKey]?.[i];
     return `<figure>${p ? `<img src="${esc(location.origin + photoUrl(p))}">` : `<div class="empty">ไม่มีรูป</div>`}<figcaption>${esc(label)}</figcaption></figure>`;
@@ -76,6 +77,7 @@ export function siteSurveyHtml(job: SiteJob, settings: SiteSettings, company: Co
 <div class="row"><b>2.1 รูปแบบการติดตั้ง</b> ${ck(d.installType === "rooftop", "บนหลังคา (Solar Rooftop)")}${ck(d.installType === "ground", "บนพื้น (Ground-Mounted)")}${ck(d.installType === "floating", "บนแหล่งน้ำ (Floating Solar)")}</div>
 <div class="row"><b>2.2 พื้นที่ติดตั้ง</b> โดยประมาณ ${f(d.area)} ตร.ม.</div>
 <div class="row"><b>2.3 ระบบ Solar เดิม</b> ${yn("existingSolar")}</div>
+<div class="row">กรณีมีระบบ Solar เดิม: รูปแบบโครงการ ${ck(old && d.oldType === "epc", "EPC")}${ck(old && d.oldType === "other", "อื่น ๆ")}${f(old && d.oldType === "other" ? d.oldTypeOther : "", 80)} &nbsp; ขนาดติดตั้ง ${f(old ? d.oldKwp : "", 50)} kWp &nbsp; จุดติดตั้ง ${f(old ? d.oldPos : "", 140)}</div>
 <div class="row"><b>2.4 กรณีติดตั้งบนหลังคา</b></div>
 <div class="row">อายุหลังคา ${f(d.roofAge, 40)} ปี &nbsp; พื้นที่หลังคาจริง ${f(d.roofArea, 50)} ตร.ม. &nbsp; หลังคาหันทิศทางไหน ${f(d.roofDir, 80)} &nbsp; ความสูงอาคาร ${f(d.floors, 40)} ชั้น</div>
 <div class="row">ช่องแสง ${yn("skylight")} &nbsp; ลูกหมุน ${yn("ventilator")} &nbsp; ระบบล่อฟ้า ${yn("lightning")} &nbsp; ลอนหลังคา ${ck(d.roofSeam === "lfeet", "L-Feet")}${ck(d.roofSeam === "klip", "KlipLock")}</div>
