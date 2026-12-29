@@ -29,6 +29,11 @@ const CO_STAFF_SQL = `COALESCE((
               LEFT JOIN staff cc ON cc.id = ct.cover_staff_id
               WHERE cs2.id = ANY(a.co_staff_ids)), '[]'::json) AS co_staff`;
 
+// จำนวนรูปหน้างานของนัด (นัดติดตั้งไม่นับรูปสำรวจ / นัดสำรวจไม่นับรูปติดตั้งเสร็จ เพราะลูกค้าใช้โฟลเดอร์เดียวกัน)
+const PHOTO_COUNT_SQL = `(SELECT count(*)::int FROM photo_folders pf JOIN folder_photos p ON p.folder_id = pf.id
+              WHERE (pf.appointment_id = a.id OR pf.survey_id = a.survey_id)
+                AND COALESCE(p.kind, '') <> CASE a.type WHEN 'installation' THEN 'survey' WHEN 'site_survey' THEN 'installed' ELSE '-' END) AS photo_count`;
+
 // งาน (ที่ไม่ยกเลิก) และวันหยุดของช่างคนนี้ ในช่วงวันที่กำหนด — ใช้เช็กคิวสำรวจ
 async function loadBusy(staffIds, fromDate, toDate, excludeId = null) {
   if (!staffIds.length) return { appts: [], offs: [] };
@@ -312,6 +317,7 @@ router.get("/", requireAuth, async (req, res) => {
   const result = await query(
     `SELECT a.*, s.name AS assigned_staff_name, s.role AS assigned_staff_role,
             ${CO_STAFF_SQL},
+            ${PHOTO_COUNT_SQL},
             sv.customer_code, cs.name AS sales_name, fp.name AS survey_fee_paid_by_name,
             sv.latitude AS survey_latitude, sv.longitude AS survey_longitude, sv.map_url AS survey_map_url,
             cv.name AS cover_name, cb.name AS closed_by_name
@@ -335,6 +341,7 @@ router.get("/:id", requireAuth, async (req, res) => {
   const result = await query(
     `SELECT a.*, s.name AS assigned_staff_name, s.role AS assigned_staff_role,
             ${CO_STAFF_SQL},
+            ${PHOTO_COUNT_SQL},
             sv.customer_code, cs.name AS sales_name, fp.name AS survey_fee_paid_by_name,
             sv.latitude AS survey_latitude, sv.longitude AS survey_longitude, sv.map_url AS survey_map_url,
             cv.name AS cover_name, cb.name AS closed_by_name
@@ -357,7 +364,7 @@ router.get("/:id", requireAuth, async (req, res) => {
   const canUpdateLocation = a.survey_id
     ? await location.canUpdateSurveyLocation(req.staff, a.survey_id)
     : can(req.staff, "location.update") || isMyJob(req.staff, a);
-  res.json({ ok: true, appointment: a, canUpdateLocation });
+  res.json({ ok: true, appointment: a, canUpdateLocation, canUsePhotos: can(req.staff, "photos.use") || isMyJob(req.staff, a) });
 });
 
 // อัปเดตตำแหน่งหน้างาน — ผูกกับลูกค้า = อัปเดตที่ลูกค้า (ทุกนัดของลูกค้าใช้ตำแหน่งเดียวกัน)

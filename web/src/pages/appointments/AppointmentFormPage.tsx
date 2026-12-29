@@ -16,6 +16,7 @@ import { useAuth } from "../../context/AuthContext";
 import SurveySlotPicker from "./SurveySlotPicker";
 import MapPinPicker, { googleMapsUrl } from "../../components/MapPinPicker";
 import LocationCard from "../../components/LocationCard";
+import { KIND_FOR_JOB } from "../../lib/photoFolders";
 import { can, canEditAppointment, isOwner } from "../../lib/permissions";
 
 type StaffOption = { id: number; name: string; role: string };
@@ -78,6 +79,8 @@ export default function AppointmentFormPage() {
   const [mapUrl, setMapUrl] = useState("");
   const [pin, setPin] = useState<{ lat: number; lng: number } | null>(null);
   const [canUpdateLocation, setCanUpdateLocation] = useState(false);
+  const [canUsePhotos, setCanUsePhotos] = useState(false);
+  const [openingPhotos, setOpeningPhotos] = useState(false);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [staffIds, setStaffIds] = useState<string[]>([]); // คนแรก = ผู้รับผิดชอบหลัก ที่เหลือไปด้วยกัน (เฉพาะงานสำรวจ)
@@ -125,9 +128,10 @@ export default function AppointmentFormPage() {
 
   useEffect(() => {
     if (!isEditing) return;
-    api.get<{ ok: true; appointment: Appointment; canUpdateLocation: boolean }>(`/appointments/${id}`).then((d) => {
+    api.get<{ ok: true; appointment: Appointment; canUpdateLocation: boolean; canUsePhotos: boolean }>(`/appointments/${id}`).then((d) => {
       const a = d.appointment;
       setCanUpdateLocation(d.canUpdateLocation);
+      setCanUsePhotos(d.canUsePhotos);
       setType(a.type);
       setCategory(a.category || "โซลาร์");
       setSurveyId(a.survey_id ? String(a.survey_id) : "");
@@ -258,6 +262,19 @@ export default function AppointmentFormPage() {
   // สร้างใหม่: ต้องมีสิทธิ์สร้าง / แก้ไข: ต้องมีสิทธิ์แก้ทุกงาน หรือเป็นงานของตัวเอง
   const readOnly = isEditing ? !canEditAppointment(staff, loadedAssignedId) : !can(staff, "appointments.create");
 
+  // เปิดโฟลเดอร์รูปของนัดนี้ (ยังไม่มีก็สร้างให้)
+  async function openPhotos() {
+    if (!loaded) return;
+    setOpeningPhotos(true);
+    try {
+      const r = await api.post<{ id: number }>(`/photo-folders/for-appointment/${loaded.id}`, {});
+      navigate(`/photos/${r.id}?job=${loaded.id}&kind=${KIND_FOR_JOB[loaded.type]}`);
+    } catch (err) {
+      window.alert(err instanceof ApiError ? err.message : "เปิดโฟลเดอร์รูปไม่สำเร็จ");
+      setOpeningPhotos(false);
+    }
+  }
+
   async function closeJob(next: "completed" | "cancelled") {
     if (!loaded) return;
     const label = next === "completed" ? "เสร็จสิ้น" : "ยกเลิก";
@@ -320,6 +337,18 @@ export default function AppointmentFormPage() {
             </span>
           )}
         </div>
+      )}
+
+      {loaded && canUsePhotos && loaded.status !== "cancelled" && (
+        <button
+          type="button"
+          onClick={openPhotos}
+          disabled={openingPhotos}
+          className="mb-4 flex w-full items-center justify-between rounded-2xl border bg-white px-4 py-3 text-sm hover:bg-gray-50 disabled:opacity-60"
+        >
+          <span className="font-medium text-brand-navy">{openingPhotos ? "กำลังเปิด…" : "📷 ถ่ายรูปหน้างาน"}</span>
+          <span className="text-xs text-gray-500">{loaded.photo_count ? `มีแล้ว ${loaded.photo_count} รูป` : "ยังไม่มีรูป"} ›</span>
+        </button>
       )}
 
       {readOnly && (

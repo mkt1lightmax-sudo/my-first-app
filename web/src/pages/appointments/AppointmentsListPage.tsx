@@ -7,6 +7,7 @@ import {
   APPOINTMENT_TYPE_STYLES,
   isAssignedTo,
   jobPeople,
+  photoBadge,
   surveyFeeBadge,
   APPOINTMENT_STATUS_LABELS,
   APPOINTMENT_STATUS_COLORS,
@@ -204,6 +205,9 @@ export default function AppointmentsListPage() {
                         <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[11px] font-medium ${surveyFeeBadge(a)!.className}`}>
                           {surveyFeeBadge(a)!.text}
                         </span>
+                      )}
+                      {photoBadge(a) && (can(staff, "photos.use") || isAssignedTo(a, staff?.id)) && (
+                        <span className={`mr-1 mt-1 inline-block rounded-full px-2 py-0.5 text-[11px] font-medium ${photoBadge(a)!.className}`}>{photoBadge(a)!.text}</span>
                       )}
                     </div>
                     <ChevronRightIcon className="h-5 w-5 flex-shrink-0 text-gray-300" />

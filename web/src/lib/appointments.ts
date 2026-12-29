@@ -56,6 +56,7 @@ export type Appointment = {
   assigned_staff_id: number | null;
   assigned_staff_name: string | null;
   co_staff?: { id: number; name: string; cover_name: string | null }[]; // ผู้สำรวจที่ไปด้วยกัน (นอกจากคนแรก)
+  photo_count?: number; // รูปหน้างานของนัดนี้
   status: AppointmentStatus;
   notes: string | null;
 };
@@ -116,6 +117,15 @@ export const ASSIGNEE_LABELS: Record<AppointmentType, string> = {
 // งานนี้มีคนนี้ไปด้วยไหม (คนแรก หรือผู้สำรวจที่ไปด้วยกัน)
 export function isAssignedTo(a: Appointment, staffId: number | undefined) {
   return staffId != null && (a.assigned_staff_id === staffId || Boolean(a.co_staff?.some((s) => s.id === staffId)));
+}
+
+// ป้ายรูปหน้างาน: มีกี่รูป / ถึงเวลานัดแล้วยังไม่มีรูป (นับตั้งแต่วันที่เริ่มมีปุ่มถ่ายรูปในนัด งานเก่าไม่ขึ้น)
+const PHOTOS_SINCE = new Date("2026-12-30T00:00:00+07:00").getTime();
+export function photoBadge(a: Appointment, now = Date.now()): { text: string; className: string } | null {
+  if (a.photo_count) return { text: `📷 ${a.photo_count} รูป`, className: "bg-[#EDF4EF] text-[#4C6B57]" };
+  const start = new Date(a.scheduled_start).getTime();
+  if (start < PHOTOS_SINCE || start > now || a.type === "presentation" || !["scheduled", "completed"].includes(a.status)) return null;
+  return { text: "📷 ยังไม่มีรูป", className: "bg-[#FBEFE3] text-[#9A5B23]" };
 }
 
 // บรรทัด "เซล: X · ผู้สำรวจ: Y, Z" ของงาน

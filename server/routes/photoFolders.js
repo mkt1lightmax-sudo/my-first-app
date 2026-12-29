@@ -1,14 +1,16 @@
 // รูปหน้างาน: โฟลเดอร์แยกตามลูกค้า ถ่ายด้วยกล้องในแอป
 // ช่าง (ผู้สำรวจ/ช่างติดตั้ง) เห็นทุกโฟลเดอร์ ถ่ายและดูได้ — ลบได้เฉพาะเจ้าของ
+// คนอื่นที่มีชื่อในนัด (เช่น หัวหน้าทีม) ใช้ได้เฉพาะโฟลเดอร์ของนัดนั้น
 const express = require("express");
 const { Readable } = require("stream");
 const { query } = require("../db/pool");
 const { requireAuth } = require("../middleware/auth");
-const { requirePermission, requireOwner } = require("../lib/permissions");
+const { can, requirePermission, requireOwner } = require("../lib/permissions");
 const photoStore = require("../lib/photoStore");
 
 const router = express.Router();
-router.use(requireAuth, requirePermission("photos.use"));
+router.use(requireAuth);
+const seeAll = requirePermission("photos.use");
 
 const MAX_PHOTO_BYTES = 3 * 1024 * 1024;
 // ยังไม่ต่อ Blob = รูปอยู่ในฐานข้อมูล ให้ลองได้จำนวนจำกัด กันฐานข้อมูลเต็ม
@@ -21,11 +23,20 @@ const coord = (v, max) => {
   return v !== undefined && v !== "" && Number.isFinite(n) && Math.abs(n) <= max ? n : null;
 };
 const notFound = (res) => res.status(404).json({ ok: false, error: "ไม่พบโฟลเดอร์" });
-const findFolder = async (id) => (await query("SELECT * FROM photo_folders WHERE id = $1", [toId(id)])).rows[0];
+// $1 = คนที่ใช้งาน + คนที่ฝากงานไว้วันนี้
+const MY_JOB = "(a.assigned_staff_id = ANY($1::int[]) OR a.co_staff_ids && $1::int[])";
+const myIds = (staff) => [staff.id, ...(staff.coveringIds || [])];
+// โฟลเดอร์ที่คนนี้เปิดได้ — ไม่มีสิทธิ์ = เหมือนไม่มีโฟลเดอร์
+async function findFolder(id, staff) {
+  const f = (await query("SELECT * FROM photo_folders WHERE id = $1", [toId(id)])).rows[0];
+  if (!f || can(staff, "photos.use")) return f;
+  const mine = await query(`SELECT 1 FROM appointments a WHERE ${MY_JOB} AND (a.id = $2 OR a.survey_id = $3) LIMIT 1`, [myIds(staff), f.appointment_id, f.survey_id]);
+  return mine.rows[0] ? f : undefined;
+}
 const PHOTO_COLS = "id, taken_at, lat, lng, bytes, kind";
 const KINDS = ["survey", "installed", "checkin"]; // ตรงกับ PHOTO_KINDS ใน web/src/lib/photoFolders.ts
 
-router.get("/", async (req, res) => {
+router.get("/", seeAll, async (req, res) => {
   const r = await query(
     `SELECT f.id, f.name, f.updated_at, (SELECT count(*) FROM folder_photos p WHERE p.folder_id = f.id)::int AS photo_count
      FROM photo_folders f ORDER BY f.updated_at DESC LIMIT 300`
@@ -34,7 +45,7 @@ router.get("/", async (req, res) => {
 });
 
 // ลูกค้าคนเดิมมีโฟลเดอร์แล้ว = เปิดโฟลเดอร์เดิม
-router.post("/", async (req, res) => {
+router.post("/", seeAll, async (req, res) => {
   const surveyId = toId(req.body?.surveyId) || null;
   let name = str(req.body?.name, 200);
   let address = "";
@@ -53,9 +64,38 @@ router.post("/", async (req, res) => {
   res.status(201).json({ ok: true, id: r.rows[0].id });
 });
 
+// กด "ถ่ายรูป" ในนัด: เปิดโฟลเดอร์ของนัด/ลูกค้านั้น ถ้ายังไม่มีก็สร้างให้
+router.post("/for-appointment/:appointmentId", async (req, res) => {
+  const a = (
+    await query(
+      `SELECT a.id, a.survey_id, a.customer_name, COALESCE(NULLIF(trim(a.customer_address), ''), s.customer_address, '') AS address, ${MY_JOB} AS mine
+       FROM appointments a LEFT JOIN surveys s ON s.id = a.survey_id WHERE a.id = $2`,
+      [myIds(req.staff), toId(req.params.appointmentId)]
+    )
+  ).rows[0];
+  if (!a) return res.status(404).json({ ok: false, error: "ไม่พบนัดหมาย" });
+  if (!a.mine && !can(req.staff, "photos.use")) return res.status(403).json({ ok: false, error: "ถ่ายรูปได้เฉพาะช่าง หรือคนที่มีชื่อในนัดนี้" });
+  const had = (
+    await query("SELECT id, survey_id FROM photo_folders WHERE appointment_id = $1 OR survey_id = $2 ORDER BY (appointment_id = $1) IS TRUE DESC LIMIT 1", [a.id, a.survey_id])
+  ).rows[0];
+  if (had) {
+    // นัดเพิ่งผูกกับลูกค้าทีหลัง → ให้โฟลเดอร์เดิมเป็นของลูกค้าคนนั้นด้วย
+    if (!had.survey_id && a.survey_id)
+      await query("UPDATE photo_folders SET survey_id = $2 WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM photo_folders WHERE survey_id = $2)", [had.id, a.survey_id]);
+    return res.json({ ok: true, id: had.id });
+  }
+  const key = a.survey_id ? "survey_id" : "appointment_id";
+  const r = await query(
+    `INSERT INTO photo_folders (${key}, name, address, created_by) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (${key}) DO UPDATE SET ${key} = EXCLUDED.${key} RETURNING id`,
+    [a.survey_id || a.id, str(a.customer_name, 200) || "ไม่มีชื่อ", str(a.address, 300), req.staff.id]
+  );
+  res.status(201).json({ ok: true, id: r.rows[0].id });
+});
+
 router.get("/photo/:photoId", async (req, res) => {
-  const p = (await query("SELECT path FROM folder_photos WHERE id = $1", [toId(req.params.photoId)])).rows[0];
-  const f = p && (await photoStore.read(p.path));
+  const p = (await query("SELECT path, folder_id FROM folder_photos WHERE id = $1", [toId(req.params.photoId)])).rows[0];
+  const f = p && (await findFolder(p.folder_id, req.staff)) && (await photoStore.read(p.path));
   if (!f) return res.status(404).end();
   res.set("Content-Type", f.type);
   res.set("Cache-Control", "private, max-age=31536000, immutable");
@@ -70,14 +110,14 @@ router.delete("/photo/:photoId", requireOwner, async (req, res) => {
 });
 
 router.get("/:id", async (req, res) => {
-  const folder = await findFolder(req.params.id);
+  const folder = await findFolder(req.params.id, req.staff);
   if (!folder) return notFound(res);
   const r = await query(`SELECT ${PHOTO_COLS} FROM folder_photos WHERE folder_id = $1 ORDER BY taken_at DESC, id DESC`, [folder.id]);
   res.json({ ok: true, folder, photos: r.rows });
 });
 
 router.put("/:id", async (req, res) => {
-  const folder = await findFolder(req.params.id);
+  const folder = await findFolder(req.params.id, req.staff);
   if (!folder) return notFound(res);
   const name = str(req.body?.name, 200);
   if (!name) return res.status(400).json({ ok: false, error: "กรุณาพิมพ์ชื่อโฟลเดอร์" });
@@ -86,7 +126,7 @@ router.put("/:id", async (req, res) => {
 });
 
 router.delete("/:id", requireOwner, async (req, res) => {
-  const folder = await findFolder(req.params.id);
+  const folder = await findFolder(req.params.id, req.staff);
   if (!folder) return notFound(res);
   const photos = (await query("DELETE FROM folder_photos WHERE folder_id = $1 RETURNING path", [folder.id])).rows;
   await query("DELETE FROM photo_folders WHERE id = $1", [folder.id]);
@@ -96,7 +136,7 @@ router.delete("/:id", requireOwner, async (req, res) => {
 
 // รูป 1 ใบ (ประทับเวลาแล้วจากมือถือ) — key กันรูปซ้ำเวลาเน็ตหลุดแล้วส่งใหม่
 router.post("/:id/photos", express.raw({ type: "image/jpeg", limit: MAX_PHOTO_BYTES }), async (req, res) => {
-  const folder = await findFolder(req.params.id);
+  const folder = await findFolder(req.params.id, req.staff);
   if (!folder) return notFound(res);
   const key = String(req.query.key || "");
   if (!/^[\w-]{8,60}$/.test(key)) return res.status(400).json({ ok: false, error: "ข้อมูลรูปไม่ถูกต้อง" });

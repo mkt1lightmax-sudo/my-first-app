@@ -1,3 +1,4 @@
+import type { AppointmentType } from "./appointments";
 import type { Fix } from "./siteSurvey";
 
 export type PhotoFolder = { id: number; survey_id: number | null; name: string; address: string };
@@ -9,6 +10,9 @@ export const PHOTO_KINDS: { key: PhotoKind; label: string; short: string }[] = [
   { key: "checkin", label: "เช็กอินเข้างาน", short: "เช็กอิน" },
 ];
 export const kindOf = (k: PhotoKind | null | undefined) => PHOTO_KINDS.find((x) => x.key === k);
+
+// ประเภทรูปเริ่มต้นตามประเภทนัด (เปลี่ยนในกล้องได้)
+export const KIND_FOR_JOB: Record<AppointmentType, PhotoKind> = { site_survey: "survey", installation: "installed", presentation: "checkin" };
 
 export type FolderPhoto = { id: number; kind: PhotoKind | null; taken_at: string; lat: number | null; lng: number | null; bytes: number };
 export type Shot = { key: string; blob: Blob; url: string; at: Date; fix: Fix; kind?: PhotoKind };

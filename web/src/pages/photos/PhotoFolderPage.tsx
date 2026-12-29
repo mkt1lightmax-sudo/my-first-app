@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../../lib/api";
 import { useAuth } from "../../context/AuthContext";
-import { isOwner } from "../../lib/permissions";
+import { can, isOwner } from "../../lib/permissions";
 import { thaiDateShort } from "../../lib/siteSurvey";
 import { folderPhotoUrl, kindOf, PHOTO_KINDS, photoDay, photoTime, safeName, uploadShot, zipFolder, type FolderPhoto, type PhotoFolder, type PhotoKind, type Shot } from "../../lib/photoFolders";
 import { ImageViewer } from "../chat/ImageViewer";
@@ -25,12 +25,16 @@ export default function PhotoFolderPage() {
   const id = Number(useParams().id);
   const nav = useNavigate();
   const { staff } = useAuth();
+  // เปิดมาจากนัด (?job=<id>&kind=…) → ปุ่มกลับไปที่นัด และตั้งประเภทรูปให้ตามงาน
+  const [params] = useSearchParams();
+  const job = Number(params.get("job")) || 0;
+  const back = job ? `/appointments/${job}/edit` : can(staff, "photos.use") ? "/photos" : "/appointments";
   const [folder, setFolder] = useState<PhotoFolder | null>(null);
   const [photos, setPhotos] = useState<FolderPhoto[]>([]);
   const [pending, setPending] = useState<Pending[]>([]);
   const [error, setError] = useState("");
   const [camera, setCamera] = useState(false);
-  const [kind, setKind] = useState<PhotoKind>(savedKind);
+  const [kind, setKind] = useState<PhotoKind>(() => kindOf(params.get("kind") as PhotoKind)?.key ?? savedKind());
   const [only, setOnly] = useState<PhotoKind | null>(null); // กรองดูเฉพาะประเภท
   const [viewId, setViewId] = useState<number | null>(null);
   const [edit, setEdit] = useState<{ name: string; address: string } | null>(null);
@@ -126,7 +130,7 @@ export default function PhotoFolderPage() {
     if (!window.confirm(`ลบโฟลเดอร์นี้พร้อมรูปทั้งหมด ${photos.length} รูป? ลบแล้วกู้คืนไม่ได้`)) return;
     try {
       await api.delete(`/photo-folders/${id}`);
-      nav("/photos", { replace: true });
+      nav(back, { replace: true });
     } catch (e) {
       fail(e, "ลบไม่สำเร็จ");
     }
@@ -173,7 +177,7 @@ export default function PhotoFolderPage() {
     <div className="space-y-4">
       <div className="flex items-start gap-2">
         <Link
-          to="/photos"
+          to={back}
           onClick={(e) => pending.length > 0 && !window.confirm("ยังมีรูปที่ส่งไม่เสร็จ ออกแล้วรูปที่ส่งไม่ผ่านจะหาย ออกเลยไหม?") && e.preventDefault()}
           aria-label="กลับ"
           className="px-1 text-xl leading-7 text-gray-600"
